@@ -270,6 +270,8 @@ export function createInitialRoomState(roomCode) {
     devDeck: [],
     turnIndex: 0,
     turnNumber: 0,
+    roundId: 0,
+    diceRolledThisRound: [],
     dice: null,
     lastProduction: null,
     lastSetupVertexId: null,
@@ -360,6 +362,9 @@ export function startGame(state) {
   state.phase = "SETUP_SETTLEMENT_1";
   state.turnIndex = 0;
   state.turnNumber = 1;
+  state.roundId = 1;
+  state.diceRolledThisRound = [];
+  state.chat = [];
   state.dice = null;
   state.lastProduction = null;
   state.lastSetupVertexId = null;
@@ -755,6 +760,20 @@ export function applyAction(state, playerId, action) {
         }
         state.phase = "MAIN";
       }
+
+      // Track round dice completion: once all players have rolled in this round, clear chat for the next round
+      if (!Array.isArray(state.diceRolledThisRound)) state.diceRolledThisRound = [];
+      if (!state.diceRolledThisRound.includes(playerId)) {
+        state.diceRolledThisRound.push(playerId);
+      }
+      const allRolled = state.players.length > 0 &&
+        state.players.every((p) => state.diceRolledThisRound.includes(p.id));
+      if (allRolled) {
+        state.chat = [];
+        state.roundId = (state.roundId || 1) + 1;
+        state.diceRolledThisRound = [];
+        addLog(state, `🔄 Round complete — chat cleared for Round ${state.roundId}.`);
+      }
       return { ok: true };
     }
 
@@ -964,6 +983,8 @@ export function serializeStateForPlayer(state, viewerId) {
     hostId: state.hostId,
     turnIndex: state.turnIndex,
     turnNumber: state.turnNumber,
+    roundId: state.roundId || 0,
+    diceRolledCount: (state.diceRolledThisRound || []).length,
     dice: state.dice,
     lastProduction: state.lastProduction || null,
     lastSetupVertexId: state.lastSetupVertexId,

@@ -304,6 +304,9 @@ export class CatanRoom extends DurableObject {
       this.state.pendingDiscards = [];
       this.state.stealTargets = [];
       this.state.freeRoadsLeft = 0;
+      this.state.roundId = 0;
+      this.state.diceRolledThisRound = [];
+      this.state.chat = [];
       addLog(this.state, "Returned to lobby.");
       await this.saveState();
       this.broadcastState();

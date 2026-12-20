@@ -1048,8 +1048,15 @@ function renderGame() {
   logEl.scrollTop = logEl.scrollHeight;
 
   const chatCount = (state.chat || []).length;
+  if (chatCount === 0) lastSeenChatCount = 0;
   if (openSheet === "chat") lastSeenChatCount = chatCount;
   $("dot-chat").classList.toggle("hidden", chatCount <= lastSeenChatCount);
+  const leftChatTab = document.querySelector('[data-left-tab="chat"]');
+  if (leftChatTab && state.players?.length) {
+    const rolled = state.diceRolledCount || 0;
+    const totalP = state.players.length;
+    leftChatTab.textContent = `💬 Chat (${rolled}/${totalP} rolled)`;
+  }
 
   // Detect resource gains for card bounce animation + sound
   gainedResources.clear();
