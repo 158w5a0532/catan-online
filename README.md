@@ -1,31 +1,11 @@
-# Settlers Online (Catan) — Cloudflare Workers + Durable Objects
+# Settlers Online v2 (Catan) — Mobile-First Cloudflare Workers + Durable Objects
 
-Complete 3–4 player online Catan game with optional AI bots, server-authoritative hidden hands, and zero-cost deployment on Cloudflare's Workers Free plan (no GitHub required).
+## What's New in v2
+- **2–4 Players:** Start with 2, 3, or 4 players (humans or AI bots).
+- **Mobile, iPad & Laptop Adaptive UI:** Sticky bottom resource hand & action dock + slide-up drawers so nothing is ever cut off.
+- **Visual Cards & Artwork:** Illustrated hex terrain tiles, visual playing cards for resources, visual build cost recipes, special award cards (Longest Road & Largest Army), and illustrated development cards.
+- **Tap-to-Trade (Zero Dropdowns) + Live Room Chat:** Auto-detected 1-tap Bank/Port trades, tap-to-offer cards from your hand, and live chat with other players.
+- **Fixed Port Placement:** All 9 coastal ports sit cleanly in the ocean without overlapping vertices.
 
-## Quick Deploy to Cloudflare (3 Commands)
-
-Requires **Node.js 20+**.
-
-1. Unzip this folder and open a terminal inside `catan-online/`:
-   ```bash
-   npm install
-   ```
-2. Log in to your Cloudflare account (opens browser):
-   ```bash
-   npx wrangler login
-   ```
-3. Deploy live to your free `*.workers.dev` URL:
-   ```bash
-   npx wrangler deploy
-   ```
-
-To test locally before deploying:
-```bash
-npm run dev
-```
-Then open `http://localhost:8787` in one or more browser tabs.
-
-## Playing with Friends & AI Bots
-- Create a room and click **Copy Invite Link** to invite friends.
-- In the lobby, the host can click **+ Add AI Bot** to fill any open seats (up to 4 total players), or **Remove** a bot if another human joins.
-- Start the game once 3 or 4 seats are filled (any mix of humans and bots).
+## How to Update Your Existing Cloudflare Deployment
+Upload the files inside `catan-online-v2/` to your existing GitHub repository (replacing the old files) and click **Commit changes**. Cloudflare will automatically rebuild and deploy the new version to your live URL in ~1 minute.

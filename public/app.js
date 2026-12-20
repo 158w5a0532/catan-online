@@ -1,26 +1,142 @@
 const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
 const RES_LABELS = { wood: "Wood", brick: "Brick", sheep: "Sheep", wheat: "Wheat", ore: "Ore" };
-const TERRAIN_FILL = {
-  wood: "#15803d",
-  brick: "#c2410c",
-  sheep: "#65a30d",
-  wheat: "#ca8a04",
-  ore: "#64748b",
-  desert: "#d6b57c",
+const COSTS = {
+  road: { wood: 1, brick: 1 },
+  settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
+  city: { wheat: 2, ore: 3 },
+  devCard: { sheep: 1, wheat: 1, ore: 1 },
 };
-const DEV_LABELS = {
-  knight: "Knight",
-  vp: "Victory Point (+1)",
-  road_building: "Road Building",
-  year_of_plenty: "Year of Plenty",
-  monopoly: "Monopoly",
+
+const DEV_INFO = {
+  knight: { icon: "⚔️", title: "Knight", desc: "Move the robber & steal 1 card. 3+ Knights = Largest Army (+2 VP)." },
+  vp: { icon: "🏆", title: "Victory Point", desc: "+1 secret Victory Point (counts automatically toward 10 VP)." },
+  road_building: { icon: "🛤️", title: "Road Building", desc: "Place 2 roads on the board for free immediately." },
+  year_of_plenty: { icon: "🌾", title: "Year of Plenty", desc: "Take any 2 resource cards of your choice from the bank." },
+  monopoly: { icon: "💰", title: "Monopoly", desc: "Name 1 resource and claim all cards of that type from opponents." },
 };
+
+// Crisp Custom Illustrated SVG Icons for Resource Cards & Recipes
+const RES_SVG = {
+  wood: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <polygon points="20,4 8,20 14,20 6,31 34,31 26,20 32,20" fill="#4ade80" stroke="#14532d" stroke-width="1.5"/>
+    <rect x="17" y="30" width="6" height="7" rx="1" fill="#78350f"/>
+    <polygon points="20,8 13,18 27,18" fill="#86efac" opacity="0.5"/>
+  </svg>`,
+  brick: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <rect x="4" y="24" width="15" height="9" rx="1.5" fill="#fb923c" stroke="#7c2d12" stroke-width="1.5"/>
+    <rect x="21" y="24" width="15" height="9" rx="1.5" fill="#ea580c" stroke="#7c2d12" stroke-width="1.5"/>
+    <rect x="12" y="14" width="16" height="9" rx="1.5" fill="#f97316" stroke="#7c2d12" stroke-width="1.5"/>
+    <rect x="6" y="7" width="14" height="7" rx="1.5" fill="#fdba74" stroke="#7c2d12" stroke-width="1.5"/>
+  </svg>`,
+  sheep: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="15" cy="21" r="7" fill="#f8fafc"/>
+    <circle cx="23" cy="20" r="8" fill="#ffffff"/>
+    <circle cx="19" cy="15" r="6" fill="#f8fafc"/>
+    <circle cx="29" cy="22" r="5" fill="#1e293b"/>
+    <circle cx="30.5" cy="21" r="1.1" fill="#fff"/>
+    <rect x="14" y="27" width="3" height="7" rx="1" fill="#1e293b"/>
+    <rect x="23" y="27" width="3" height="7" rx="1" fill="#1e293b"/>
+  </svg>`,
+  wheat: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <path d="M20 36 L20 8" stroke="#fef08a" stroke-width="2.5" stroke-linecap="round"/>
+    <ellipse cx="15" cy="25" rx="4.5" ry="2.5" transform="rotate(-35 15 25)" fill="#fde047"/>
+    <ellipse cx="25" cy="25" rx="4.5" ry="2.5" transform="rotate(35 25 25)" fill="#facc15"/>
+    <ellipse cx="15" cy="18" rx="4.5" ry="2.5" transform="rotate(-35 15 18)" fill="#fde047"/>
+    <ellipse cx="25" cy="18" rx="4.5" ry="2.5" transform="rotate(35 25 18)" fill="#facc15"/>
+    <ellipse cx="16" cy="11" rx="4" ry="2.2" transform="rotate(-35 16 11)" fill="#fef08a"/>
+    <ellipse cx="24" cy="11" rx="4" ry="2.2" transform="rotate(35 24 11)" fill="#fde047"/>
+  </svg>`,
+  ore: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <polygon points="4,34 16,10 28,34" fill="#94a3b8" stroke="#1e293b" stroke-width="1.5"/>
+    <polygon points="16,34 26,14 36,34" fill="#64748b" stroke="#1e293b" stroke-width="1.5"/>
+    <polygon points="16,10 12,18 20,18" fill="#e2e8f0"/>
+    <polygon points="26,14 23,20 29,20" fill="#cbd5e1"/>
+    <polygon points="14,25 18,22 20,27 16,29" fill="#38bdf8"/>
+  </svg>`,
+};
+
+// Detailed Illustrated SVG Patterns for the 19 Hex Board Tiles
+const HEX_PATTERNS_DEFS = `
+  <defs>
+    <radialGradient id="grad-wood" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#15803d"/><stop offset="100%" stop-color="#14532d"/>
+    </radialGradient>
+    <radialGradient id="grad-brick" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#ea580c"/><stop offset="100%" stop-color="#9a3412"/>
+    </radialGradient>
+    <radialGradient id="grad-sheep" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#84cc16"/><stop offset="100%" stop-color="#4d7c0f"/>
+    </radialGradient>
+    <radialGradient id="grad-wheat" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#eab308"/><stop offset="100%" stop-color="#a16207"/>
+    </radialGradient>
+    <radialGradient id="grad-ore" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#475569"/>
+    </radialGradient>
+    <radialGradient id="grad-desert" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#f5d08a"/><stop offset="100%" stop-color="#c29552"/>
+    </radialGradient>
+  </defs>
+`;
+
+function hexIllustration(terrain, x, y) {
+  if (terrain === "wood") {
+    return `<g opacity="0.45" transform="translate(${x},${y})">
+      <polygon points="-24,-10 -34,12 -14,12" fill="#052e16"/>
+      <polygon points="24,-8 14,14 34,14" fill="#052e16"/>
+      <polygon points="0,-38 -11,-16 11,-16" fill="#052e16"/>
+      <polygon points="-14,14 -24,34 -4,34" fill="#064e3b"/>
+      <polygon points="16,14 6,34 26,34" fill="#064e3b"/>
+    </g>`;
+  }
+  if (terrain === "brick") {
+    return `<g opacity="0.38" transform="translate(${x},${y})">
+      <rect x="-32" y="-14" width="18" height="8" rx="1.5" fill="#431407"/>
+      <rect x="14" y="-14" width="18" height="8" rx="1.5" fill="#431407"/>
+      <rect x="-24" y="20" width="20" height="8" rx="1.5" fill="#431407"/>
+      <rect x="6" y="20" width="20" height="8" rx="1.5" fill="#431407"/>
+      <rect x="-10" y="-34" width="20" height="8" rx="1.5" fill="#431407"/>
+    </g>`;
+  }
+  if (terrain === "sheep") {
+    return `<g opacity="0.55" transform="translate(${x},${y})">
+      <ellipse cx="-24" cy="-8" rx="8" ry="5" fill="#f8fafc"/>
+      <circle cx="-17" cy="-8" r="3" fill="#1e293b"/>
+      <ellipse cx="22" cy="18" rx="8" ry="5" fill="#f8fafc"/>
+      <circle cx="29" cy="18" r="3" fill="#1e293b"/>
+      <ellipse cx="0" cy="-30" rx="7" ry="4.5" fill="#f8fafc"/>
+      <circle cx="6" cy="-30" r="2.5" fill="#1e293b"/>
+    </g>`;
+  }
+  if (terrain === "wheat") {
+    return `<g opacity="0.4" stroke="#713f12" stroke-width="2" transform="translate(${x},${y})">
+      <path d="M-26,18 L-26,-8 M-20,20 L-20,-4 M22,18 L22,-8 M28,20 L28,-4 M-4,-20 L-4,-38 M4,-20 L4,-38"/>
+    </g>`;
+  }
+  if (terrain === "ore") {
+    return `<g opacity="0.45" transform="translate(${x},${y})">
+      <polygon points="-36,24 -18,-14 0,24" fill="#1e293b"/>
+      <polygon points="0,24 18,-16 36,24" fill="#0f172a"/>
+      <polygon points="-18,-14 -24,-2 -12,-2" fill="#f1f5f9"/>
+      <polygon points="18,-16 12,-4 24,-4" fill="#f1f5f9"/>
+    </g>`;
+  }
+  return `<g opacity="0.4" transform="translate(${x},${y})">
+    <path d="M-34,12 Q-12,-4 10,12 T36,10" fill="none" stroke="#92400e" stroke-width="2.5"/>
+    <path d="M-28,26 Q0,14 28,26" fill="none" stroke="#92400e" stroke-width="2"/>
+  </g>`;
+}
 
 let ws = null;
 let state = null;
-let buildMode = null; // null | "road" | "settlement" | "city"
+let buildMode = null;
+let openSheet = null; // null | "build" | "trade" | "cards" | "chat"
+let tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+let tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+let discardPick = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardModalOpen = false;
 let stealModalOpen = false;
+let lastSeenChatCount = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,7 +150,7 @@ function showToast(msg) {
   t.textContent = msg;
   t.classList.remove("hidden");
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => t.classList.add("hidden"), 3200);
+  showToast._timer = setTimeout(() => t.classList.add("hidden"), 3000);
 }
 
 function randomRoomCode() {
@@ -55,21 +171,29 @@ function getOrCreateToken(roomCode) {
 }
 
 function send(payload) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+}
+
+function canAffordClient(res, cost) {
+  return Object.entries(cost).every(([k, v]) => (res[k] || 0) >= v);
+}
+
+function getMyPortRate(resource) {
+  let rate = 4;
+  if (!state?.board) return rate;
+  for (const v of state.board.vertices) {
+    if (v.building?.playerId === state.youId && v.port) {
+      if (v.port === resource) return 2;
+      if (v.port === "3:1") rate = Math.min(rate, 3);
+    }
   }
+  return rate;
 }
 
 function connectToRoom(name, roomCode) {
   roomCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-  if (!name.trim()) {
-    $("join-error").textContent = "Please enter your name.";
-    return;
-  }
-  if (roomCode.length < 2) {
-    $("join-error").textContent = "Room code must be at least 2 characters.";
-    return;
-  }
+  if (!name.trim()) { $("join-error").textContent = "Please enter your name."; return; }
+  if (roomCode.length < 2) { $("join-error").textContent = "Room code must be at least 2 characters."; return; }
   $("join-error").textContent = "";
   localStorage.setItem("catan_name", name.trim());
 
@@ -84,18 +208,13 @@ function connectToRoom(name, roomCode) {
   ws = new WebSocket(wsUrl);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === "ERROR") {
-      showToast(msg.message);
-      return;
-    }
+    if (msg.type === "ERROR") { showToast(msg.message); return; }
     if (msg.type === "STATE") {
       state = msg.state;
       render();
     }
   };
-  ws.onclose = () => {
-    showToast("Disconnected from room. Refresh to reconnect.");
-  };
+  ws.onclose = () => showToast("Disconnected. Refresh to reconnect.");
 }
 
 // --- Initialization ---
@@ -104,12 +223,8 @@ function connectToRoom(name, roomCode) {
   $("input-name").value = localStorage.getItem("catan_name") || "";
   $("input-room").value = (params.get("room") || randomRoomCode()).toUpperCase();
 
-  $("btn-random-room").onclick = () => {
-    $("input-room").value = randomRoomCode();
-  };
-  $("btn-join").onclick = () => {
-    connectToRoom($("input-name").value, $("input-room").value);
-  };
+  $("btn-random-room").onclick = () => { $("input-room").value = randomRoomCode(); };
+  $("btn-join").onclick = () => connectToRoom($("input-name").value, $("input-room").value);
   $("btn-copy-link").onclick = () => {
     navigator.clipboard.writeText(location.href);
     showToast("Invite link copied!");
@@ -117,35 +232,51 @@ function connectToRoom(name, roomCode) {
   $("btn-add-bot").onclick = () => send({ type: "ADD_BOT" });
   $("btn-start-game").onclick = () => send({ type: "START_GAME" });
 
-  $("btn-roll").onclick = () => send({ type: "ROLL_DICE" });
-  $("btn-buy-dev").onclick = () => send({ type: "BUY_DEV_CARD" });
-  $("btn-end-turn").onclick = () => {
-    buildMode = null;
-    send({ type: "END_TURN" });
-  };
-  $("btn-bank-trade").onclick = openBankTradeModal;
-  $("btn-player-trade").onclick = openPlayerTradeModal;
+  $("d-btn-roll").onclick = () => send({ type: "ROLL_DICE" });
+  $("d-btn-trade").onclick = () => openBottomSheet("trade");
+  $("d-btn-end").onclick = () => { buildMode = null; send({ type: "END_TURN" }); };
+  $("btn-costs-guide").onclick = openCostsGuideModal;
 
-  ["btn-build-road", "btn-build-settlement", "btn-build-city"].forEach((id) => {
-    $(id).onclick = () => {
-      const m = $(id).dataset.mode;
-      buildMode = buildMode === m ? null : m;
-      render();
+  $("btn-close-sheet").onclick = closeBottomSheet;
+  $("sheet-backdrop").onclick = closeBottomSheet;
+
+  // Desktop left sidebar Chat / Log tabs
+  document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll("[data-left-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const tab = btn.dataset.leftTab;
+      $("desktop-chat-pane").classList.toggle("hidden", tab !== "chat");
+      $("desktop-log-pane").classList.toggle("hidden", tab !== "log");
+    };
+  });
+
+  $("desktop-chat-form").onsubmit = (e) => {
+    e.preventDefault();
+    const inp = $("desktop-chat-input");
+    if (inp.value.trim()) {
+      send({ type: "CHAT", text: inp.value.trim() });
+      inp.value = "";
+    }
+  };
+
+  // Mobile bottom nav buttons
+  document.querySelectorAll("[data-sheet]").forEach((btn) => {
+    btn.onclick = () => {
+      const target = btn.dataset.sheet;
+      if (openSheet === target) closeBottomSheet();
+      else openBottomSheet(target);
     };
   });
 })();
 
-function getMe() {
-  return state.players.find((p) => p.id === state.youId);
-}
-
-function getActive() {
-  return state.players[state.turnIndex];
-}
+function getMe() { return state.players.find((p) => p.id === state.youId); }
+function getActive() { return state.players[state.turnIndex]; }
 
 function render() {
   if (!state) return;
   if (state.phase === "LOBBY") {
+    closeBottomSheet();
     showScreen("lobby-screen");
     renderLobby();
   } else {
@@ -180,20 +311,19 @@ function renderLobby() {
         </div>
       `;
     } else {
-      div.innerHTML = `<div class="seat-left" style="color:var(--muted)">Empty Seat ${i + 1}</div>`;
+      div.innerHTML = `<div class="seat-left" style="color:var(--muted)">Empty Seat ${i + 1} (Optional)</div>`;
     }
     list.appendChild(div);
   }
-
   list.querySelectorAll("[data-remove]").forEach((btn) => {
     btn.onclick = () => send({ type: "REMOVE_BOT", botId: btn.dataset.remove });
   });
 
   $("btn-add-bot").disabled = state.players.length >= 4;
-  $("btn-start-game").disabled = state.players.length < 3;
+  $("btn-start-game").disabled = state.players.length < 2;
   $("btn-start-game").textContent =
-    state.players.length < 3
-      ? `Start Game (Need ${3 - state.players.length} more)`
+    state.players.length < 2
+      ? "Start Game (Need 1 more)"
       : `Start Game (${state.players.length} Players)`;
 }
 
@@ -201,148 +331,160 @@ function renderGame() {
   const me = getMe();
   const active = getActive();
   const isMyTurn = active && active.id === state.youId;
+  const inMain = isMyTurn && state.phase === "MAIN";
+  if (!inMain) buildMode = null;
 
   $("game-room-badge").textContent = state.roomCode;
-  $("deck-badge").textContent = `Dev Deck: ${state.devDeckCount}`;
+  $("deck-badge-desktop").textContent = `Deck: ${state.devDeckCount}`;
 
-  // Phase banner
   const phaseNames = {
     SETUP_SETTLEMENT_1: `${active.name}: Place 1st Settlement`,
     SETUP_ROAD_1: `${active.name}: Place 1st Road`,
     SETUP_SETTLEMENT_2: `${active.name}: Place 2nd Settlement`,
     SETUP_ROAD_2: `${active.name}: Place 2nd Road`,
     PRE_ROLL: `${active.name}: Roll Dice`,
-    DISCARD: `7 Rolled — Waiting for discards`,
-    MOVE_ROBBER: `${active.name}: Move the Robber`,
-    STEAL: `${active.name}: Choose who to steal from`,
-    ROAD_BUILDING: `${active.name}: Place Free Road (${state.freeRoadsLeft} left)`,
+    DISCARD: `7 Rolled — Discarding`,
+    MOVE_ROBBER: `${active.name}: Move Robber`,
+    STEAL: `${active.name}: Steal Card`,
+    ROAD_BUILDING: `${active.name}: Free Road (${state.freeRoadsLeft} left)`,
     MAIN: `${active.name}'s Turn`,
-    GAME_OVER: `Game Over — ${state.players.find((p) => p.id === state.winnerId)?.name || ""} Wins!`,
+    GAME_OVER: `🏆 ${state.players.find((p) => p.id === state.winnerId)?.name || ""} Wins!`,
   };
   $("phase-banner").textContent = phaseNames[state.phase] || state.phase;
 
   // Dice
-  const diceEl = $("dice-display");
-  if (state.dice) {
-    diceEl.innerHTML = `<div class="die">${state.dice[0]}</div><div class="die">${state.dice[1]}</div>`;
-  } else {
-    diceEl.innerHTML = "";
-  }
+  $("dice-display").innerHTML = state.dice
+    ? `<div class="die">${state.dice[0]}</div><div class="die">${state.dice[1]}</div>`
+    : "";
 
-  // Players list
+  // Players (Desktop + Mobile Strip)
   const pp = $("players-panel");
+  const mp = $("mobile-players-strip");
   pp.innerHTML = "";
+  mp.innerHTML = "";
   for (const p of state.players) {
+    const isAct = p.id === active?.id;
+    const lr = state.longestRoadPlayerId === p.id ? "🛤️" : "";
+    const la = state.largestArmyPlayerId === p.id ? "⚔️" : "";
+
     const card = document.createElement("div");
-    card.className = `player-card ${p.id === active?.id ? "active-turn" : ""}`;
+    card.className = `player-card ${isAct ? "active-turn" : ""}`;
     card.innerHTML = `
       <div class="player-head">
-        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""}</span>
+        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""} ${lr}${la}</span>
         <strong>${p.vpVisible} VP</strong>
       </div>
       <div class="player-stats">
-        <span>Cards: ${p.resourceCount}</span>
-        <span>Devs: ${p.devCardCount}</span>
-        <span>Knights: ${p.knightsPlayed}</span>
-        ${state.longestRoadPlayerId === p.id ? '<span class="award-badge">Longest Road</span>' : ""}
-        ${state.largestArmyPlayerId === p.id ? '<span class="award-badge">Largest Army</span>' : ""}
+        <span>🃏 ${p.resourceCount}</span>
+        <span>📜 ${p.devCardCount}</span>
+        <span>⚔️ ${p.knightsPlayed}</span>
       </div>
     `;
     pp.appendChild(card);
+
+    const chip = document.createElement("div");
+    chip.className = `m-player-chip ${isAct ? "active-turn" : ""}`;
+    chip.innerHTML = `
+      <span class="color-dot" style="background:${p.color}"></span>
+      <span>${escapeHtml(p.name)}</span>
+      <span class="vp-num">${p.vpVisible}VP</span>
+      <span style="color:var(--muted)">🃏${p.resourceCount}</span>
+      ${lr}${la}
+    `;
+    mp.appendChild(chip);
   }
 
-  // Log
-  const logEl = $("game-log");
+  // Special Award Cards
+  const specialHtml = renderSpecialCardsHtml();
+  $("desktop-special-cards").innerHTML = specialHtml;
+
+  // Chat & Log
+  const chatList = $("desktop-chat-list");
+  chatList.innerHTML = renderChatHtml();
+  chatList.scrollTop = chatList.scrollHeight;
+
+  const logEl = $("desktop-log-pane");
   logEl.innerHTML = state.log.map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("");
   logEl.scrollTop = logEl.scrollHeight;
 
-  // My resources
-  const resEl = $("my-resources");
-  resEl.innerHTML = RESOURCES.map(
-    (r) => `<div class="res-pill res-${r}">${RES_LABELS[r]}<span class="count">${me.resources[r]}</span></div>`
-  ).join("");
+  const chatCount = (state.chat || []).length;
+  if (openSheet === "chat") lastSeenChatCount = chatCount;
+  $("dot-chat").classList.toggle("hidden", chatCount <= lastSeenChatCount);
 
-  // Action buttons state
-  const inMain = isMyTurn && state.phase === "MAIN";
-  if (!inMain) buildMode = null;
+  // Resource Cards Hand (Desktop + Mobile)
+  const handHtml = RESOURCES.map((r) => {
+    const cnt = me.resources[r];
+    return `<div class="res-card bg-${r} ${cnt === 0 ? "zero" : ""}" data-quick-trade="${r}" title="Tap to trade ${RES_LABELS[r]}">
+      <div class="rc-badge">${cnt}</div>
+      <div class="rc-art">${RES_SVG[r]}</div>
+      <div class="rc-name">${RES_LABELS[r]}</div>
+    </div>`;
+  }).join("");
+  $("desktop-resources").innerHTML = handHtml;
+  $("mobile-resources").innerHTML = handHtml;
 
-  $("btn-roll").disabled = !(isMyTurn && state.phase === "PRE_ROLL");
-  $("btn-build-road").disabled = !inMain;
-  $("btn-build-settlement").disabled = !inMain;
-  $("btn-build-city").disabled = !inMain;
-  $("btn-buy-dev").disabled = !inMain || state.devDeckCount === 0;
-  $("btn-bank-trade").disabled = !inMain;
-  $("btn-player-trade").disabled = !inMain || !!state.activeTrade;
-  $("btn-end-turn").disabled = !inMain;
+  // Tap any owned resource card in your hand -> opens Tap-to-Trade with that card pre-selected!
+  document.querySelectorAll("[data-quick-trade]").forEach((el) => {
+    el.onclick = () => {
+      if (!inMain) return;
+      const r = el.dataset.quickTrade;
+      resetTradeDraft();
+      if (me.resources[r] > 0) tradeGive[r] = 1;
+      openBottomSheet("trade");
+    };
+  });
 
-  $("btn-build-road").classList.toggle("selected", buildMode === "road");
-  $("btn-build-settlement").classList.toggle("selected", buildMode === "settlement");
-  $("btn-build-city").classList.toggle("selected", buildMode === "city");
+  // Desktop Action Buttons
+  $("d-btn-roll").disabled = !(isMyTurn && state.phase === "PRE_ROLL");
+  $("d-btn-trade").disabled = !inMain;
+  $("d-btn-end").disabled = !inMain;
 
-  // Dev cards
-  const dcEl = $("my-dev-cards");
-  if (!me.devCards || me.devCards.length === 0) {
-    dcEl.innerHTML = `<div class="subtitle" style="margin:0;font-size:0.8rem">No development cards</div>`;
+  // Build Recipes (Desktop)
+  $("desktop-build-list").innerHTML = renderBuildRecipesHtml(me, inMain);
+  bindBuildButtons($("desktop-build-list"));
+
+  // Dev Cards (Desktop)
+  $("desktop-dev-cards").innerHTML = renderDevCardsHtml(me, isMyTurn);
+  bindDevCardButtons($("desktop-dev-cards"));
+
+  // Mobile Primary Button (Roll / End Turn / Waiting)
+  const mPrim = $("m-btn-primary");
+  if (isMyTurn && state.phase === "PRE_ROLL") {
+    mPrim.disabled = false;
+    mPrim.className = "btn-primary m-primary-btn";
+    mPrim.textContent = "🎲 Roll";
+    mPrim.onclick = () => send({ type: "ROLL_DICE" });
+  } else if (inMain) {
+    mPrim.disabled = false;
+    mPrim.className = "btn-danger m-primary-btn";
+    mPrim.textContent = "End Turn";
+    mPrim.onclick = () => { buildMode = null; closeBottomSheet(); send({ type: "END_TURN" }); };
   } else {
-    dcEl.innerHTML = "";
-    me.devCards.forEach((c) => {
-      const canPlay =
-        isMyTurn &&
-        !me.devCardPlayedThisTurn &&
-        c.type !== "vp" &&
-        c.boughtTurn < state.turnNumber &&
-        (state.phase === "MAIN" || (state.phase === "PRE_ROLL" && c.type === "knight"));
-      const row = document.createElement("div");
-      row.className = "dev-card-item";
-      row.innerHTML = `<span>${DEV_LABELS[c.type] || c.type}</span>`;
-      if (c.type !== "vp") {
-        const btn = document.createElement("button");
-        btn.className = "btn-primary";
-        btn.textContent = "Play";
-        btn.disabled = !canPlay;
-        btn.onclick = () => playDevCard(c.type);
-        row.appendChild(btn);
-      }
-      dcEl.appendChild(row);
-    });
+    mPrim.disabled = true;
+    mPrim.className = "btn-secondary m-primary-btn";
+    mPrim.textContent = isMyTurn ? "Tap Board" : "Wait...";
+    mPrim.onclick = null;
   }
 
-  // Active trade banner
-  const tb = $("active-trade-box");
-  if (state.activeTrade) {
-    const tr = state.activeTrade;
-    const fromP = state.players.find((p) => p.id === tr.fromPlayerId);
-    const giveStr = formatResObj(tr.give);
-    const wantStr = formatResObj(tr.want);
-    tb.classList.remove("hidden");
-    if (tr.fromPlayerId === state.youId) {
-      tb.innerHTML = `
-        <strong>Your Trade Offer</strong><br/>
-        Give: ${giveStr}<br/>Want: ${wantStr}
-        <div class="trade-box-actions">
-          <button class="btn-danger" id="btn-cancel-trade">Cancel Offer</button>
-        </div>
-      `;
-      $("btn-cancel-trade").onclick = () => send({ type: "CANCEL_TRADE" });
-    } else if (tr.declinedBy.includes(state.youId)) {
-      tb.innerHTML = `<strong>${escapeHtml(fromP.name)}'s Trade</strong> (Declined)`;
-    } else {
-      tb.innerHTML = `
-        <strong>${escapeHtml(fromP.name)} Offers Trade</strong><br/>
-        You Get: ${giveStr}<br/>You Give: ${wantStr}
-        <div class="trade-box-actions">
-          <button class="btn-primary" id="btn-accept-trade">Accept</button>
-          <button class="btn-secondary" id="btn-decline-trade">Decline</button>
-        </div>
-      `;
-      $("btn-accept-trade").onclick = () => send({ type: "RESPOND_TRADE", accept: true });
-      $("btn-decline-trade").onclick = () => send({ type: "RESPOND_TRADE", accept: false });
-    }
-  } else {
-    tb.classList.add("hidden");
-  }
+  // Mobile Badges
+  const canBuildAnything = inMain && (
+    canAffordClient(me.resources, COSTS.road) ||
+    canAffordClient(me.resources, COSTS.settlement) ||
+    canAffordClient(me.resources, COSTS.city) ||
+    (state.devDeckCount > 0 && canAffordClient(me.resources, COSTS.devCard))
+  );
+  $("dot-build").classList.toggle("hidden", !canBuildAnything);
+  const devCnt = (me.devCards || []).length;
+  $("badge-dev-count").textContent = devCnt;
+  $("badge-dev-count").classList.toggle("hidden", devCnt === 0);
 
-  // Modals for Discard / Steal / Game Over
+  // Floating Active Trade Banner
+  renderFloatingTrade();
+
+  // Refresh open bottom sheet if any
+  if (openSheet) renderSheetContent();
+
+  // Modals (Discard / Steal / Game Over)
   if (state.phase === "DISCARD" && state.pendingDiscards.includes(state.youId)) {
     if (!discardModalOpen) openDiscardModal();
   } else if (discardModalOpen) {
@@ -357,35 +499,362 @@ function renderGame() {
     closeModal();
   }
 
-  if (state.phase === "GAME_OVER") {
-    openGameOverModal();
-  }
+  if (state.phase === "GAME_OVER") openGameOverModal();
 
   renderBoard(isMyTurn);
 }
 
+function renderSpecialCardsHtml() {
+  const lrHolder = state.players.find((p) => p.id === state.longestRoadPlayerId);
+  const laHolder = state.players.find((p) => p.id === state.largestArmyPlayerId);
+  return `
+    <div class="special-card ${lrHolder ? "claimed" : ""}">
+      <div class="sc-icon">🛤️</div>
+      <div class="sc-title">Longest Road (+2 VP)</div>
+      <div class="sc-holder">${lrHolder ? `${escapeHtml(lrHolder.name)} (${state.longestRoadLength})` : "Need 5+ roads"}</div>
+    </div>
+    <div class="special-card ${laHolder ? "claimed" : ""}">
+      <div class="sc-icon">⚔️</div>
+      <div class="sc-title">Largest Army (+2 VP)</div>
+      <div class="sc-holder">${laHolder ? `${escapeHtml(laHolder.name)} (${state.largestArmyCount})` : "Need 3+ knights"}</div>
+    </div>
+  `;
+}
+
+function costChipsHtml(cost) {
+  return Object.entries(cost)
+    .map(([r, amt]) => `<span class="mini-res-chip bg-${r}">${amt > 1 ? amt : ""}${RES_SVG[r]}</span>`)
+    .join("");
+}
+
+function renderBuildRecipesHtml(me, inMain) {
+  const items = [
+    { key: "road", icon: "🛤️", name: "Road", vp: "Expand / Longest Road", cost: COSTS.road },
+    { key: "settlement", icon: "🏠", name: "Settlement", vp: "+1 VP", cost: COSTS.settlement },
+    { key: "city", icon: "🏰", name: "City Upgrade", vp: "+2 VP (2x yield)", cost: COSTS.city },
+    { key: "devCard", icon: "🃏", name: "Dev Card", vp: `Special (${state.devDeckCount} left)`, cost: COSTS.devCard },
+  ];
+  return items.map((it) => {
+    const aff = inMain && canAffordClient(me.resources, it.cost) && (it.key !== "devCard" || state.devDeckCount > 0);
+    const sel = buildMode === it.key;
+    return `<button class="recipe-btn ${aff ? "affordable" : ""} ${sel ? "selected" : ""}" data-build="${it.key}" ${!aff ? "disabled" : ""}>
+      <div class="recipe-left">
+        <span class="recipe-icon">${it.icon}</span>
+        <div>
+          <span class="recipe-name">${it.name}</span>
+          <span class="recipe-vp">${it.vp}</span>
+        </div>
+      </div>
+      <div class="cost-icons">${costChipsHtml(it.cost)}</div>
+    </button>`;
+  }).join("");
+}
+
+function bindBuildButtons(container) {
+  container.querySelectorAll("[data-build]").forEach((btn) => {
+    btn.onclick = () => {
+      const k = btn.dataset.build;
+      if (k === "devCard") {
+        send({ type: "BUY_DEV_CARD" });
+        if (openSheet === "build") closeBottomSheet();
+        return;
+      }
+      buildMode = buildMode === k ? null : k;
+      if (openSheet === "build") closeBottomSheet();
+      render();
+    };
+  });
+}
+
+function renderDevCardsHtml(me, isMyTurn) {
+  if (!me.devCards || me.devCards.length === 0) {
+    return `<div class="subtitle" style="grid-column:1/-1;margin:0;font-size:0.8rem">No development cards yet. Buy one for Sheep + Wheat + Ore.</div>`;
+  }
+  return me.devCards.map((c) => {
+    const info = DEV_INFO[c.type] || { icon: "🃏", title: c.type, desc: "" };
+    const canPlay =
+      isMyTurn &&
+      !me.devCardPlayedThisTurn &&
+      c.type !== "vp" &&
+      c.boughtTurn < state.turnNumber &&
+      (state.phase === "MAIN" || (state.phase === "PRE_ROLL" && c.type === "knight"));
+    return `<div class="dev-visual-card ${c.type === "vp" ? "vp-card" : ""}">
+      <div>
+        <div class="dev-card-top"><span>${info.icon}</span><span>${info.title}</span></div>
+        <div class="dev-card-desc">${info.desc}</div>
+      </div>
+      ${c.type !== "vp" ? `<button class="btn-primary" data-play-dev="${c.type}" ${!canPlay ? "disabled" : ""}>Play</button>` : `<span class="tag host" style="text-align:center">Auto +1 VP</span>`}
+    </div>`;
+  }).join("");
+}
+
+function bindDevCardButtons(container) {
+  container.querySelectorAll("[data-play-dev]").forEach((btn) => {
+    btn.onclick = () => {
+      closeBottomSheet();
+      playDevCard(btn.dataset.playDev);
+    };
+  });
+}
+
+function renderChatHtml() {
+  const chats = state.chat || [];
+  if (chats.length === 0) {
+    return `<div style="color:var(--muted);font-size:0.78rem">No messages yet. Say hi or negotiate a trade!</div>`;
+  }
+  return chats.map((m) =>
+    `<div class="chat-msg"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${escapeHtml(m.text)}</div>`
+  ).join("");
+}
+
+function renderFloatingTrade() {
+  const box = $("floating-trade-banner");
+  const tr = state.activeTrade;
+  if (!tr) { box.classList.add("hidden"); return; }
+
+  const fromP = state.players.find((p) => p.id === tr.fromPlayerId);
+  const giveChips = costChipsHtml(Object.fromEntries(RESOURCES.filter((r) => tr.give[r] > 0).map((r) => [r, tr.give[r]])));
+  const wantChips = costChipsHtml(Object.fromEntries(RESOURCES.filter((r) => tr.want[r] > 0).map((r) => [r, tr.want[r]])));
+
+  box.classList.remove("hidden");
+  if (tr.fromPlayerId === state.youId) {
+    box.innerHTML = `
+      <strong>Your Trade Offer (Waiting...)</strong>
+      <div class="trade-visual-row"><span>Give:</span>${giveChips}<span>→ Want:</span>${wantChips}</div>
+      <div class="trade-actions-row"><button class="btn-danger" id="ft-cancel">Cancel Offer</button></div>
+    `;
+    $("ft-cancel").onclick = () => send({ type: "CANCEL_TRADE" });
+  } else if (tr.declinedBy.includes(state.youId)) {
+    box.innerHTML = `<strong>${escapeHtml(fromP.name)}'s Trade</strong> (You declined)`;
+  } else {
+    const me = getMe();
+    const canAccept = canAffordClient(me.resources, tr.want);
+    box.innerHTML = `
+      <strong>🤝 ${escapeHtml(fromP.name)} Offers a Trade</strong>
+      <div class="trade-visual-row"><span>You Get:</span>${giveChips}<span>| You Give:</span>${wantChips}</div>
+      <div class="trade-actions-row">
+        <button class="btn-success" id="ft-accept" ${!canAccept ? "disabled" : ""}>Accept</button>
+        <button class="btn-secondary" id="ft-decline">Decline</button>
+      </div>
+    `;
+    $("ft-accept").onclick = () => send({ type: "RESPOND_TRADE", accept: true });
+    $("ft-decline").onclick = () => send({ type: "RESPOND_TRADE", accept: false });
+  }
+}
+
+// --- BOTTOM SHEET CONTROLLER (BUILD / TAP-TO-TRADE / CARDS / CHAT) ---
+function resetTradeDraft() {
+  tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+}
+
+function openBottomSheet(name) {
+  openSheet = name;
+  if (name === "chat") lastSeenChatCount = (state.chat || []).length;
+  $("sheet-backdrop").classList.remove("hidden");
+  $("bottom-sheet").classList.remove("hidden");
+  document.querySelectorAll("[data-sheet]").forEach((b) => b.classList.toggle("active", b.dataset.sheet === name));
+  renderSheetContent();
+}
+
+function closeBottomSheet() {
+  openSheet = null;
+  $("sheet-backdrop").classList.add("hidden");
+  $("bottom-sheet").classList.add("hidden");
+  document.querySelectorAll("[data-sheet]").forEach((b) => b.classList.remove("active"));
+}
+
+function renderSheetContent() {
+  const me = getMe();
+  const active = getActive();
+  const isMyTurn = active && active.id === state.youId;
+  const inMain = isMyTurn && state.phase === "MAIN";
+  const body = $("sheet-body");
+
+  if (openSheet === "build") {
+    $("sheet-title").textContent = "🏗️ Build & Costs";
+    body.innerHTML = `
+      <div class="build-recipe-grid">${renderBuildRecipesHtml(me, inMain)}</div>
+      ${!inMain ? `<p class="subtitle" style="margin-top:10px;margin-bottom:0">You can build during your main turn after rolling the dice.</p>` : ""}
+    `;
+    bindBuildButtons(body);
+  } else if (openSheet === "trade") {
+    $("sheet-title").textContent = "🤝 Tap-to-Trade (Bank & Players)";
+    renderTapTradeSheet(body, me, inMain);
+  } else if (openSheet === "cards") {
+    $("sheet-title").textContent = "🃏 Cards & Special Awards";
+    body.innerHTML = `
+      <div class="section-title" style="margin-bottom:6px">Special Award Cards</div>
+      <div class="special-cards-row" style="margin-bottom:14px">${renderSpecialCardsHtml()}</div>
+      <div class="section-title" style="margin-bottom:6px">Your Development Cards (Deck: ${state.devDeckCount})</div>
+      <div class="dev-cards-grid">${renderDevCardsHtml(me, isMyTurn)}</div>
+    `;
+    bindDevCardButtons(body);
+  } else if (openSheet === "chat") {
+    $("sheet-title").textContent = "💬 Room Chat & Game Log";
+    body.innerHTML = `
+      <div class="chat-pane" style="height:44dvh;margin-bottom:10px">
+        <div id="sheet-chat-list" class="chat-list">${renderChatHtml()}</div>
+        <form id="sheet-chat-form" class="chat-form">
+          <input id="sheet-chat-input" type="text" maxlength="200" placeholder="Chat or negotiate a trade..." autocomplete="off" />
+          <button type="submit" class="btn-primary">Send</button>
+        </form>
+      </div>
+      <div class="section-title" style="margin-bottom:5px">Recent Game Log</div>
+      <div class="game-log" style="max-height:110px">${state.log.slice(-12).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("")}</div>
+    `;
+    const scl = $("sheet-chat-list");
+    scl.scrollTop = scl.scrollHeight;
+    $("sheet-chat-form").onsubmit = (e) => {
+      e.preventDefault();
+      const inp = $("sheet-chat-input");
+      if (inp.value.trim()) {
+        send({ type: "CHAT", text: inp.value.trim() });
+        inp.value = "";
+      }
+    };
+  }
+}
+
+function renderTapTradeSheet(body, me, inMain) {
+  // 1. Auto-detect 1-Tap Bank/Port Trades the player can afford right now!
+  const eligibleBank = RESOURCES.filter((r) => me.resources[r] >= getMyPortRate(r));
+  let quickBankHtml = "";
+  if (inMain && eligibleBank.length > 0) {
+    quickBankHtml = `<div class="quick-bank-row">
+      <div class="trade-section-label" style="margin:0;color:#fde68a">⚡ 1-Tap Bank / Port Trades Available</div>
+      ${eligibleBank.map((giveR) => {
+        const rate = getMyPortRate(giveR);
+        const targets = RESOURCES.filter((x) => x !== giveR)
+          .map((recR) => `<button class="qb-btn bg-${recR}" data-qb-give="${giveR}" data-qb-rec="${recR}">${RES_SVG[recR]}</button>`)
+          .join("");
+        return `<div class="quick-bank-item">
+          <span>Give <strong>${rate} ${RES_LABELS[giveR]}</strong> → Get 1:</span>
+          <div class="quick-bank-targets">${targets}</div>
+        </div>`;
+      }).join("")}
+    </div>`;
+  }
+
+  // 2. Tap-to-Select "You Give" (ONLY shows resources you currently have!)
+  const ownedResources = RESOURCES.filter((r) => me.resources[r] > 0);
+  const giveButtonsHtml = ownedResources.length === 0
+    ? `<span style="color:var(--muted);font-size:0.8rem">You have no resource cards to give right now.</span>`
+    : ownedResources.map((r) => {
+        const left = me.resources[r] - tradeGive[r];
+        return `<button class="tap-res-btn bg-${r}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
+          <span class="tap-count">${left}</span>
+          ${RES_SVG[r]}
+          <span>${RES_LABELS[r]}</span>
+        </button>`;
+      }).join("");
+
+  // 3. Tap-to-Select "You Want"
+  const wantButtonsHtml = RESOURCES.map((r) =>
+    `<button class="tap-res-btn bg-${r}" data-add-want="${r}">
+      ${RES_SVG[r]}
+      <span>${RES_LABELS[r]}</span>
+    </button>`
+  ).join("");
+
+  // Selected pills (tap to remove 1)
+  const givePills = RESOURCES.filter((r) => tradeGive[r] > 0)
+    .map((r) => `<span class="offer-pill bg-${r}" data-rem-give="${r}">${tradeGive[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+  const wantPills = RESOURCES.filter((r) => tradeWant[r] > 0)
+    .map((r) => `<span class="offer-pill bg-${r}" data-rem-want="${r}">${tradeWant[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+
+  const hasGive = RESOURCES.some((r) => tradeGive[r] > 0);
+  const hasWant = RESOURCES.some((r) => tradeWant[r] > 0);
+
+  // Check if selected Give+Want matches an exact single Bank/Port trade
+  const giveTypes = RESOURCES.filter((r) => tradeGive[r] > 0);
+  const wantTypes = RESOURCES.filter((r) => tradeWant[r] > 0);
+  const isExactBank =
+    inMain &&
+    giveTypes.length === 1 &&
+    wantTypes.length === 1 &&
+    giveTypes[0] !== wantTypes[0] &&
+    tradeGive[giveTypes[0]] === getMyPortRate(giveTypes[0]) &&
+    tradeWant[wantTypes[0]] === 1;
+
+  body.innerHTML = `
+    ${quickBankHtml}
+    <div class="trade-section">
+      <div class="trade-section-label">1. Tap Cards You Give (from your hand)</div>
+      <div class="tap-card-row">${giveButtonsHtml}</div>
+    </div>
+    <div class="trade-section">
+      <div class="trade-section-label">2. Tap Cards You Want</div>
+      <div class="tap-card-row">${wantButtonsHtml}</div>
+    </div>
+    <div class="trade-section-label">Your Offer (tap a chip to remove)</div>
+    <div class="offer-tray">
+      ${givePills || '<span style="color:var(--muted);font-size:0.78rem">Give...</span>'}
+      <span style="color:var(--accent);font-weight:800">⇄</span>
+      ${wantPills || '<span style="color:var(--muted);font-size:0.78rem">Want...</span>'}
+    </div>
+    <div class="modal-actions" style="margin-top:8px">
+      <button class="btn-secondary" id="tr-clear">Clear</button>
+      ${isExactBank ? `<button class="btn-success" id="tr-bank">Bank Trade Now</button>` : ""}
+      <button class="btn-primary" id="tr-send" ${!(inMain && hasGive && hasWant && !state.activeTrade) ? "disabled" : ""}>Send to Players</button>
+    </div>
+  `;
+
+  body.querySelectorAll("[data-qb-give]").forEach((b) => {
+    b.onclick = () => send({ type: "BANK_TRADE", give: b.dataset.qbGive, receive: b.dataset.qbRec });
+  });
+  body.querySelectorAll("[data-add-give]").forEach((b) => {
+    b.onclick = () => { tradeGive[b.dataset.addGive] += 1; renderSheetContent(); };
+  });
+  body.querySelectorAll("[data-add-want]").forEach((b) => {
+    b.onclick = () => { tradeWant[b.dataset.addWant] += 1; renderSheetContent(); };
+  });
+  body.querySelectorAll("[data-rem-give]").forEach((b) => {
+    b.onclick = () => { tradeGive[b.dataset.remGive] = Math.max(0, tradeGive[b.dataset.remGive] - 1); renderSheetContent(); };
+  });
+  body.querySelectorAll("[data-rem-want]").forEach((b) => {
+    b.onclick = () => { tradeWant[b.dataset.remWant] = Math.max(0, tradeWant[b.dataset.remWant] - 1); renderSheetContent(); };
+  });
+
+  $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(); };
+  if ($("tr-bank")) {
+    $("tr-bank").onclick = () => {
+      send({ type: "BANK_TRADE", give: giveTypes[0], receive: wantTypes[0] });
+      resetTradeDraft();
+    };
+  }
+  $("tr-send").onclick = () => {
+    send({ type: "OFFER_TRADE", give: { ...tradeGive }, want: { ...tradeWant } });
+    resetTradeDraft();
+    closeBottomSheet();
+  };
+}
+
+// --- BOARD SVG RENDERER ---
 function renderBoard(isMyTurn) {
   const svg = $("board-svg");
   const board = state.board;
   if (!board) return;
 
   const R = 60;
-  let html = "";
+  let html = HEX_PATTERNS_DEFS;
 
-  // 1. Ports
+  // 1. Ports (Cleanly positioned in the ocean)
   for (const p of board.ports) {
     const v1 = board.vertices[p.v1];
     const v2 = board.vertices[p.v2];
-    const label = p.type === "3:1" ? "3:1" : `2:1 ${p.type.slice(0, 2).toUpperCase()}`;
+    const label = p.type === "3:1" ? "3:1" : `2:1`;
+    const sub = p.type === "3:1" ? "ANY" : p.type.slice(0, 3).toUpperCase();
     html += `
-      <line x1="${p.x}" y1="${p.y}" x2="${v1.x}" y2="${v1.y}" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="3 3" />
-      <line x1="${p.x}" y1="${p.y}" x2="${v2.x}" y2="${v2.y}" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="3 3" />
-      <circle cx="${p.x}" cy="${p.y}" r="18" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5" />
-      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#fef3c7" font-size="9" font-weight="700">${label}</text>
+      <line x1="${p.x}" y1="${p.y}" x2="${v1.x}" y2="${v1.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
+      <line x1="${p.x}" y1="${p.y}" x2="${v2.x}" y2="${v2.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
+      <circle cx="${p.x}" cy="${p.y}" r="20" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+      <text x="${p.x}" y="${p.y - 1}" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="800">${label}</text>
+      <text x="${p.x}" y="${p.y + 10}" text-anchor="middle" fill="#cbd5e1" font-size="8" font-weight="700">${sub}</text>
     `;
   }
 
-  // 2. Hexes
+  // 2. Illustrated Hexes
   const canMoveRobber = isMyTurn && state.phase === "MOVE_ROBBER";
   for (const h of board.hexes) {
     const pts = [];
@@ -398,19 +867,25 @@ function renderBoard(isMyTurn) {
     const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
 
     html += `<g ${clickable}>
-      <polygon points="${pts.join(" ")}" fill="${TERRAIN_FILL[h.terrain]}" stroke="#f8fafc" stroke-width="2.5" />
-      <text x="${h.x}" y="${h.y - 24}" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-weight="700">${h.terrain.toUpperCase()}</text>
+      <polygon points="${pts.join(" ")}" fill="url(#grad-${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
+      ${hexIllustration(h.terrain, h.x, h.y)}
+      <text x="${h.x}" y="${h.y - 26}" text-anchor="middle" fill="rgba(255,255,255,0.92)" font-size="9" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
     `;
     if (h.number) {
+      const dots = 6 - Math.abs(7 - h.number);
       html += `
-        <circle cx="${h.x}" cy="${h.y + 2}" r="16" fill="#fef3c7" stroke="#78350f" stroke-width="1.5" />
-        <text x="${h.x}" y="${h.y + 7}" text-anchor="middle" fill="${numColor}" font-size="14" font-weight="800">${h.number}</text>
+        <circle cx="${h.x}" cy="${h.y + 3}" r="17" fill="#fef3c7" stroke="#78350f" stroke-width="1.8" />
+        <text x="${h.x}" y="${h.y + 6}" text-anchor="middle" fill="${numColor}" font-size="14" font-weight="900">${h.number}</text>
+        <text x="${h.x}" y="${h.y + 15}" text-anchor="middle" fill="${numColor}" font-size="7" letter-spacing="0.5">${"•".repeat(dots)}</text>
       `;
     }
     if (isRobber) {
       html += `
-        <circle cx="${h.x + 22}" cy="${h.y + 18}" r="12" fill="#111827" stroke="#f59e0b" stroke-width="2" />
-        <text x="${h.x + 22}" y="${h.y + 22}" text-anchor="middle" fill="#f59e0b" font-size="12" font-weight="800">R</text>
+        <g transform="translate(${h.x + 22},${h.y + 18})">
+          <circle cx="0" cy="0" r="13" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+          <circle cx="0" cy="-3" r="4" fill="#f59e0b" />
+          <path d="M-6,7 Q0,1 6,7" fill="#f59e0b" />
+        </g>
       `;
     }
     html += `</g>`;
@@ -423,8 +898,8 @@ function renderBoard(isMyTurn) {
     const v2 = board.vertices[e.v2];
     const owner = state.players.find((p) => p.id === e.road.playerId);
     html += `
-      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="#0f172a" stroke-width="10" stroke-linecap="round" />
-      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="${owner.color}" stroke-width="6" stroke-linecap="round" />
+      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="#0f172a" stroke-width="11" stroke-linecap="round" />
+      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="${owner.color}" stroke-width="6.5" stroke-linecap="round" />
     `;
   }
 
@@ -451,14 +926,14 @@ function renderBoard(isMyTurn) {
     if (!v.building) continue;
     const owner = state.players.find((p) => p.id === v.building.playerId);
     if (v.building.type === "settlement") {
-      html += `<polygon points="${v.x},${v.y - 11} ${v.x + 10},${v.y - 2} ${v.x + 10},${v.y + 9} ${v.x - 10},${v.y + 9} ${v.x - 10},${v.y - 2}" fill="${owner.color}" stroke="#fff" stroke-width="2" />`;
+      html += `<polygon points="${v.x},${v.y - 12} ${v.x + 11},${v.y - 2} ${v.x + 11},${v.y + 10} ${v.x - 11},${v.y + 10} ${v.x - 11},${v.y - 2}" fill="${owner.color}" stroke="#fff" stroke-width="2" />`;
     } else {
-      html += `<rect x="${v.x - 12}" y="${v.y - 12}" width="24" height="24" rx="4" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
-               <text x="${v.x}" y="${v.y + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="800">C</text>`;
+      html += `<rect x="${v.x - 13}" y="${v.y - 13}" width="26" height="26" rx="5" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
+               <text x="${v.x}" y="${v.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="900">🏰</text>`;
     }
   }
 
-  // 6. Clickable Vertex Targets (Settlement or City)
+  // 6. Clickable Settlement / City Targets
   const showSettlementTargets =
     isMyTurn &&
     (state.phase === "SETUP_SETTLEMENT_1" ||
@@ -469,55 +944,43 @@ function renderBoard(isMyTurn) {
     const isSetup = state.phase === "SETUP_SETTLEMENT_1" || state.phase === "SETUP_SETTLEMENT_2";
     for (const v of board.vertices) {
       if (!clientVertexLegal(v, state.youId, isSetup)) continue;
-      html += `<circle class="node-target" data-vertex="${v.id}" cx="${v.x}" cy="${v.y}" r="9" />`;
+      html += `<circle class="node-target" data-vertex="${v.id}" cx="${v.x}" cy="${v.y}" r="11" />`;
     }
   }
 
   if (isMyTurn && state.phase === "MAIN" && buildMode === "city") {
     for (const v of board.vertices) {
       if (v.building?.playerId === state.youId && v.building.type === "settlement") {
-        html += `<circle class="node-target" data-city="${v.id}" cx="${v.x}" cy="${v.y}" r="13" />`;
+        html += `<circle class="node-target" data-city="${v.id}" cx="${v.x}" cy="${v.y}" r="15" />`;
       }
     }
   }
 
   svg.innerHTML = html;
 
-  // Bind SVG clicks
   svg.querySelectorAll("[data-hex]").forEach((el) => {
     el.onclick = () => send({ type: "MOVE_ROBBER", hexId: Number(el.dataset.hex) });
   });
   svg.querySelectorAll("[data-vertex]").forEach((el) => {
-    el.onclick = () => {
-      buildMode = null;
-      send({ type: "PLACE_SETTLEMENT", vertexId: Number(el.dataset.vertex) });
-    };
+    el.onclick = () => { buildMode = null; send({ type: "PLACE_SETTLEMENT", vertexId: Number(el.dataset.vertex) }); };
   });
   svg.querySelectorAll("[data-edge]").forEach((el) => {
-    el.onclick = () => {
-      buildMode = null;
-      send({ type: "PLACE_ROAD", edgeId: Number(el.dataset.edge) });
-    };
+    el.onclick = () => { buildMode = null; send({ type: "PLACE_ROAD", edgeId: Number(el.dataset.edge) }); };
   });
   svg.querySelectorAll("[data-city]").forEach((el) => {
-    el.onclick = () => {
-      buildMode = null;
-      send({ type: "UPGRADE_CITY", vertexId: Number(el.dataset.city) });
-    };
+    el.onclick = () => { buildMode = null; send({ type: "UPGRADE_CITY", vertexId: Number(el.dataset.city) }); };
   });
 
-  // Hint pill
   const hint = $("board-hint");
   let hintText = "";
-  if (showSettlementTargets) hintText = "Click a glowing intersection to place your settlement.";
-  else if (showRoadTargets) hintText = "Click a glowing edge to place your road.";
-  else if (canMoveRobber) hintText = "Click any other hex to move the Robber.";
-  else if (buildMode === "city") hintText = "Click one of your settlements to upgrade to a City.";
+  if (showSettlementTargets) hintText = "Tap a glowing circle to place your settlement";
+  else if (showRoadTargets) hintText = "Tap a glowing line to place your road";
+  else if (canMoveRobber) hintText = "Tap another hex to move the Robber";
+  else if (buildMode === "city") hintText = "Tap one of your settlements to upgrade to a City";
   hint.textContent = hintText;
   hint.classList.toggle("hidden", !hintText);
 }
 
-// Client-side visual highlight helpers (server still enforces all rules!)
 function clientVertexLegal(v, playerId, isSetup) {
   if (v.building) return false;
   if (v.adjVertices.some((id) => state.board.vertices[id].building)) return false;
@@ -537,7 +1000,7 @@ function clientEdgeLegal(e, playerId, setupVertexId) {
   return false;
 }
 
-// --- Modals ---
+// --- MODALS ---
 function openModal(html) {
   $("modal-box").innerHTML = html;
   $("modal-backdrop").classList.remove("hidden");
@@ -546,111 +1009,70 @@ function closeModal() {
   $("modal-backdrop").classList.add("hidden");
 }
 
-function openBankTradeModal() {
-  const me = getMe();
-  const options = RESOURCES.map((r) => {
-    let rate = 4;
-    for (const v of state.board.vertices) {
-      if (v.building?.playerId === state.youId && v.port) {
-        if (v.port === r) rate = 2;
-        else if (v.port === "3:1") rate = Math.min(rate, 3);
-      }
-    }
-    return `<option value="${r}">${RES_LABELS[r]} (${rate}:1 — you have ${me.resources[r]})</option>`;
-  }).join("");
-
-  const recvOpts = RESOURCES.map((r) => `<option value="${r}">${RES_LABELS[r]}</option>`).join("");
-
+function openCostsGuideModal() {
   openModal(`
-    <h3>Bank / Port Trade</h3>
-    <label>Give<select id="bt-give">${options}</select></label>
-    <label>Receive (1 card)<select id="bt-recv">${recvOpts}</select></label>
-    <div class="modal-actions">
-      <button class="btn-secondary" id="m-cancel">Cancel</button>
-      <button class="btn-primary" id="m-confirm">Trade</button>
+    <h3>📖 Building Costs & Special Cards</h3>
+    <div class="build-recipe-grid" style="margin-bottom:14px">
+      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🛤️</span><div><span class="recipe-name">Road</span><span class="recipe-vp">0 VP (5+ = Longest Road)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.road)}</div></div>
+      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🏠</span><div><span class="recipe-name">Settlement</span><span class="recipe-vp">1 VP (1x resource yield)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.settlement)}</div></div>
+      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🏰</span><div><span class="recipe-name">City</span><span class="recipe-vp">2 VP (2x resource yield)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.city)}</div></div>
+      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🃏</span><div><span class="recipe-name">Development Card</span><span class="recipe-vp">Knight, VP, or Progress</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.devCard)}</div></div>
     </div>
+    <div class="special-cards-row" style="margin-bottom:12px">${renderSpecialCardsHtml()}</div>
+    <div class="modal-actions"><button class="btn-primary" id="m-guide-close">Got it</button></div>
   `);
-  $("m-cancel").onclick = closeModal;
-  $("m-confirm").onclick = () => {
-    send({ type: "BANK_TRADE", give: $("bt-give").value, receive: $("bt-recv").value });
-    closeModal();
-  };
-}
-
-function openPlayerTradeModal() {
-  const me = getMe();
-  const rows = (prefix, maxFromMe) =>
-    RESOURCES.map(
-      (r) => `<div class="modal-row">
-        <span>${RES_LABELS[r]}${maxFromMe ? ` (have ${me.resources[r]})` : ""}</span>
-        <input type="number" min="0" max="${maxFromMe ? me.resources[r] : 10}" value="0" id="${prefix}-${r}" />
-      </div>`
-    ).join("");
-
-  openModal(`
-    <h3>Propose Player Trade</h3>
-    <p class="subtitle" style="margin-bottom:8px">You Give:</p>
-    ${rows("pt-g", true)}
-    <p class="subtitle" style="margin:10px 0 8px">You Want:</p>
-    ${rows("pt-w", false)}
-    <div class="modal-actions">
-      <button class="btn-secondary" id="m-cancel">Cancel</button>
-      <button class="btn-primary" id="m-confirm">Send Offer</button>
-    </div>
-  `);
-  $("m-cancel").onclick = closeModal;
-  $("m-confirm").onclick = () => {
-    const give = {};
-    const want = {};
-    RESOURCES.forEach((r) => {
-      give[r] = Number($(`pt-g-${r}`).value || 0);
-      want[r] = Number($(`pt-w-${r}`).value || 0);
-    });
-    send({ type: "OFFER_TRADE", give, want });
-    closeModal();
-  };
+  $("m-guide-close").onclick = closeModal;
 }
 
 function openDiscardModal() {
   discardModalOpen = true;
+  discardPick = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  renderDiscardModal();
+}
+
+function renderDiscardModal() {
   const me = getMe();
   const total = RESOURCES.reduce((s, r) => s + me.resources[r], 0);
   const req = Math.floor(total / 2);
+  const picked = RESOURCES.reduce((s, r) => s + discardPick[r], 0);
+
+  const btns = RESOURCES.filter((r) => me.resources[r] > 0).map((r) => {
+    const left = me.resources[r] - discardPick[r];
+    return `<button class="tap-res-btn bg-${r}" data-d-add="${r}" ${left <= 0 || picked >= req ? "disabled" : ""}>
+      <span class="tap-count">${left}</span>${RES_SVG[r]}<span>${RES_LABELS[r]}</span>
+    </button>`;
+  }).join("");
+
+  const pills = RESOURCES.filter((r) => discardPick[r] > 0)
+    .map((r) => `<span class="offer-pill bg-${r}" data-d-rem="${r}">${discardPick[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
 
   openModal(`
-    <h3>7 Rolled — Discard ${req} Cards</h3>
-    <p class="subtitle">Select exactly ${req} cards to discard.</p>
-    ${RESOURCES.map(
-      (r) => `<div class="modal-row">
-        <span>${RES_LABELS[r]} (have ${me.resources[r]})</span>
-        <input type="number" min="0" max="${me.resources[r]}" value="0" id="disc-${r}" />
-      </div>`
-    ).join("")}
+    <h3>7 Rolled — Discard ${req} Cards (${picked}/${req})</h3>
+    <p class="subtitle">Tap cards from your hand to discard them:</p>
+    <div class="tap-card-row" style="margin-bottom:10px">${btns}</div>
+    <div class="offer-tray">${pills || '<span style="color:var(--muted);font-size:0.78rem">Selected to discard...</span>'}</div>
     <div class="modal-actions">
-      <button class="btn-primary" id="m-disc-confirm">Discard ${req} Cards</button>
+      <button class="btn-primary" id="m-disc-go" ${picked !== req ? "disabled" : ""}>Discard ${req} Cards</button>
     </div>
   `);
-
-  $("m-disc-confirm").onclick = () => {
-    const resources = {};
-    RESOURCES.forEach((r) => (resources[r] = Number($(`disc-${r}`).value || 0)));
-    send({ type: "DISCARD", resources });
-  };
+  $("modal-box").querySelectorAll("[data-d-add]").forEach((b) => {
+    b.onclick = () => { discardPick[b.dataset.dAdd] += 1; renderDiscardModal(); };
+  });
+  $("modal-box").querySelectorAll("[data-d-rem]").forEach((b) => {
+    b.onclick = () => { discardPick[b.dataset.dRem] -= 1; renderDiscardModal(); };
+  });
+  $("m-disc-go").onclick = () => send({ type: "DISCARD", resources: { ...discardPick } });
 }
 
 function openStealModal() {
   stealModalOpen = true;
-  const btns = state.stealTargets
-    .map((id) => {
-      const p = state.players.find((pl) => pl.id === id);
-      return `<button class="btn-primary full-width" style="margin-bottom:8px" data-steal="${id}">Steal from ${escapeHtml(p.name)} (${p.resourceCount} cards)</button>`;
-    })
-    .join("");
-  openModal(`<h3>Choose a Player to Steal From</h3>${btns}`);
+  const btns = state.stealTargets.map((id) => {
+    const p = state.players.find((pl) => pl.id === id);
+    return `<button class="btn-primary full-width" style="margin-bottom:8px" data-steal="${id}">Steal from ${escapeHtml(p.name)} (${p.resourceCount} cards)</button>`;
+  }).join("");
+  openModal(`<h3>Robber — Choose Target</h3>${btns}`);
   $("modal-box").querySelectorAll("[data-steal]").forEach((b) => {
-    b.onclick = () => {
-      send({ type: "STEAL", targetPlayerId: b.dataset.steal });
-    };
+    b.onclick = () => send({ type: "STEAL", targetPlayerId: b.dataset.steal });
   });
 }
 
@@ -659,36 +1081,40 @@ function playDevCard(cardType) {
     send({ type: "PLAY_DEV_CARD", cardType });
     return;
   }
-  const opts = RESOURCES.map((r) => `<option value="${r}">${RES_LABELS[r]}</option>`).join("");
   if (cardType === "year_of_plenty") {
-    openModal(`
-      <h3>Year of Plenty — Pick 2 Resources</h3>
-      <label>Resource 1<select id="yop-1">${opts}</select></label>
-      <label>Resource 2<select id="yop-2">${opts}</select></label>
-      <div class="modal-actions">
-        <button class="btn-secondary" id="m-cancel">Cancel</button>
-        <button class="btn-primary" id="m-confirm">Play Card</button>
-      </div>
-    `);
-    $("m-cancel").onclick = closeModal;
-    $("m-confirm").onclick = () => {
-      send({ type: "PLAY_DEV_CARD", cardType, res1: $("yop-1").value, res2: $("yop-2").value });
-      closeModal();
+    const picks = [];
+    const draw = () => {
+      openModal(`
+        <h3>🌾 Year of Plenty — Tap 2 Resources (${picks.length}/2)</h3>
+        <div class="tap-card-row" style="margin-bottom:12px">
+          ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-yop="${r}">${RES_SVG[r]}<span>${RES_LABELS[r]}</span></button>`).join("")}
+        </div>
+        <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
+      `);
+      $("m-cancel").onclick = closeModal;
+      $("modal-box").querySelectorAll("[data-yop]").forEach((b) => {
+        b.onclick = () => {
+          picks.push(b.dataset.yop);
+          if (picks.length === 2) {
+            send({ type: "PLAY_DEV_CARD", cardType, res1: picks[0], res2: picks[1] });
+            closeModal();
+          } else draw();
+        };
+      });
     };
+    draw();
   } else if (cardType === "monopoly") {
     openModal(`
-      <h3>Monopoly — Claim All Cards of One Resource</h3>
-      <label>Resource<select id="mono-r">${opts}</select></label>
-      <div class="modal-actions">
-        <button class="btn-secondary" id="m-cancel">Cancel</button>
-        <button class="btn-primary" id="m-confirm">Play Card</button>
+      <h3>💰 Monopoly — Tap 1 Resource to Claim All</h3>
+      <div class="tap-card-row" style="margin-bottom:12px">
+        ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-mono="${r}">${RES_SVG[r]}<span>${RES_LABELS[r]}</span></button>`).join("")}
       </div>
+      <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
     `);
     $("m-cancel").onclick = closeModal;
-    $("m-confirm").onclick = () => {
-      send({ type: "PLAY_DEV_CARD", cardType, resource: $("mono-r").value });
-      closeModal();
-    };
+    $("modal-box").querySelectorAll("[data-mono]").forEach((b) => {
+      b.onclick = () => { send({ type: "PLAY_DEV_CARD", cardType, resource: b.dataset.mono }); closeModal(); };
+    });
   }
 }
 
@@ -698,22 +1124,14 @@ function openGameOverModal() {
   openModal(`
     <h3>🏆 ${escapeHtml(winner?.name || "Player")} Wins!</h3>
     <p class="subtitle">Final Victory Points (including hidden VP cards):</p>
-    ${state.players
-      .map((p) => `<div class="modal-row"><span>${escapeHtml(p.name)}</span><strong>${p.vpVisible} VP</strong></div>`)
-      .join("")}
+    ${state.players.map((p) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border)"><span>${escapeHtml(p.name)}</span><strong>${p.vpVisible} VP</strong></div>`).join("")}
     <div class="modal-actions">
-      ${isHost ? '<button class="btn-secondary" id="go-lobby">Back to Lobby</button><button class="btn-primary" id="go-again">Play Again</button>' : '<button class="btn-secondary" id="go-close">Close</button>'}
+      ${isHost ? '<button class="btn-secondary" id="go-lobby">Lobby</button><button class="btn-primary" id="go-again">Play Again</button>' : '<button class="btn-secondary" id="go-close">Close</button>'}
     </div>
   `);
   if ($("go-lobby")) $("go-lobby").onclick = () => { closeModal(); send({ type: "BACK_TO_LOBBY" }); };
   if ($("go-again")) $("go-again").onclick = () => { closeModal(); send({ type: "START_GAME" }); };
   if ($("go-close")) $("go-close").onclick = closeModal;
-}
-
-function formatResObj(obj) {
-  return RESOURCES.filter((r) => obj[r] > 0)
-    .map((r) => `${obj[r]} ${RES_LABELS[r]}`)
-    .join(", ");
 }
 
 function escapeHtml(s) {

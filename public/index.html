@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Settlers Online — Catan</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -10,11 +10,16 @@
   <!-- JOIN SCREEN -->
   <div id="join-screen" class="screen active">
     <div class="join-card">
-      <h1>Settlers Online</h1>
-      <p class="subtitle">3–4 Player Online Catan with Optional AI Bots</p>
+      <div class="logo-row">
+        <span class="logo-emblem">🏝️</span>
+        <div>
+          <h1>Settlers Online</h1>
+          <p class="subtitle" style="margin:0">2–4 Player Catan • Friends & AI Bots</p>
+        </div>
+      </div>
 
       <label>Your Name
-        <input id="input-name" type="text" maxlength="18" placeholder="e.g. Alex" />
+        <input id="input-name" type="text" maxlength="18" placeholder="e.g. Bhavani" />
       </label>
 
       <label>Room Code
@@ -35,9 +40,9 @@
       <div class="lobby-header">
         <div>
           <h2>Room <span id="lobby-code" class="code-badge"></span></h2>
-          <p class="subtitle">Need 3–4 total players. Invite friends or fill empty seats with AI bots.</p>
+          <p class="subtitle">Play with 2, 3, or 4 players. Invite friends or add AI bots as needed.</p>
         </div>
-        <button id="btn-copy-link" class="btn-secondary">Copy Invite Link</button>
+        <button id="btn-copy-link" class="btn-secondary">Copy Link</button>
       </div>
 
       <div id="lobby-seats" class="seat-list"></div>
@@ -46,12 +51,13 @@
         <button id="btn-add-bot" class="btn-secondary">+ Add AI Bot</button>
         <button id="btn-start-game" class="btn-primary">Start Game</button>
       </div>
-      <div id="guest-wait-msg" class="subtitle hidden">Waiting for host to configure seats and start...</div>
+      <div id="guest-wait-msg" class="subtitle hidden">Waiting for host to start...</div>
     </div>
   </div>
 
   <!-- GAME SCREEN -->
   <div id="game-screen" class="screen">
+    <!-- TOP HEADER -->
     <header class="topbar">
       <div class="topbar-left">
         <span class="brand">Settlers</span>
@@ -60,52 +66,98 @@
       </div>
       <div class="topbar-right">
         <div id="dice-display" class="dice-display"></div>
-        <span id="deck-badge" class="badge">Dev Deck: 25</span>
+        <button id="btn-costs-guide" class="btn-icon-pill" title="Building Costs & Special Cards">📖 Guide</button>
       </div>
     </header>
 
+    <!-- MOBILE/IPAD COMPACT PLAYER STRIP -->
+    <div id="mobile-players-strip" class="mobile-players-strip"></div>
+
+    <!-- MAIN WORKSPACE -->
     <main class="game-layout">
-      <!-- LEFT: PLAYERS & LOG -->
+      <!-- DESKTOP LEFT: PLAYERS, SPECIAL CARDS, CHAT/LOG -->
       <aside class="sidebar left-sidebar">
-        <h3>Players (10 VP to Win)</h3>
+        <div class="section-title">Players (10 VP to Win)</div>
         <div id="players-panel" class="players-panel"></div>
 
-        <h3>Game Log</h3>
-        <div id="game-log" class="game-log"></div>
+        <div class="section-title">Special Award Cards</div>
+        <div id="desktop-special-cards" class="special-cards-row"></div>
+
+        <div class="tab-bar">
+          <button class="tab-btn active" data-left-tab="chat">💬 Chat</button>
+          <button class="tab-btn" data-left-tab="log">📜 Log</button>
+        </div>
+        <div id="desktop-chat-pane" class="chat-pane">
+          <div id="desktop-chat-list" class="chat-list"></div>
+          <form id="desktop-chat-form" class="chat-form">
+            <input id="desktop-chat-input" type="text" maxlength="200" placeholder="Message players..." autocomplete="off" />
+            <button type="submit" class="btn-primary">Send</button>
+          </form>
+        </div>
+        <div id="desktop-log-pane" class="game-log hidden"></div>
       </aside>
 
-      <!-- CENTER: BOARD -->
+      <!-- CENTER: INTERACTIVE ILLUSTRATED BOARD -->
       <section class="board-stage">
-        <svg id="board-svg" viewBox="-330 -310 660 620" xmlns="http://www.w3.org/2000/svg"></svg>
+        <svg id="board-svg" viewBox="-355 -335 710 670" xmlns="http://www.w3.org/2000/svg"></svg>
         <div id="board-hint" class="board-hint hidden"></div>
+        <!-- FLOATING ACTIVE TRADE OFFER BANNER (VISIBLE OVER BOARD) -->
+        <div id="floating-trade-banner" class="floating-trade hidden"></div>
       </section>
 
-      <!-- RIGHT: CONTROLS & HAND -->
+      <!-- DESKTOP RIGHT: VISUAL HAND, BUILD RECIPES, DEV CARDS -->
       <aside class="sidebar right-sidebar">
-        <h3>Your Resources</h3>
-        <div id="my-resources" class="resource-grid"></div>
+        <div class="section-title">Your Resource Cards <span id="deck-badge-desktop" class="mini-pill">Deck: 25</span></div>
+        <div id="desktop-resources" class="card-hand"></div>
 
-        <h3>Turn Actions</h3>
-        <div id="action-buttons" class="action-grid">
-          <button id="btn-roll" class="btn-primary">Roll Dice</button>
-          <button id="btn-build-road" class="btn-action" data-mode="road">Road <small>W+B</small></button>
-          <button id="btn-build-settlement" class="btn-action" data-mode="settlement">Settlement <small>W+B+S+Wh</small></button>
-          <button id="btn-build-city" class="btn-action" data-mode="city">City <small>2Wh+3O</small></button>
-          <button id="btn-buy-dev" class="btn-action">Buy Dev <small>S+Wh+O</small></button>
-          <button id="btn-bank-trade" class="btn-action">Bank / Port Trade</button>
-          <button id="btn-player-trade" class="btn-action">Player Trade</button>
-          <button id="btn-end-turn" class="btn-danger">End Turn</button>
+        <div class="section-title">Actions & Build Costs</div>
+        <div id="desktop-primary-row" class="primary-action-row">
+          <button id="d-btn-roll" class="btn-primary">🎲 Roll Dice</button>
+          <button id="d-btn-trade" class="btn-secondary">🤝 Trade</button>
+          <button id="d-btn-end" class="btn-danger">End Turn</button>
         </div>
+        <div id="desktop-build-list" class="build-recipe-grid"></div>
 
-        <h3>Your Development Cards</h3>
-        <div id="my-dev-cards" class="dev-card-list"></div>
-
-        <div id="active-trade-box" class="trade-box hidden"></div>
+        <div class="section-title">Your Development Cards</div>
+        <div id="desktop-dev-cards" class="dev-cards-grid"></div>
       </aside>
     </main>
+
+    <!-- MOBILE / IPAD STICKY BOTTOM DOCK -->
+    <div id="mobile-dock" class="mobile-dock">
+      <div id="mobile-resources" class="mobile-card-hand"></div>
+      <div class="mobile-nav-bar">
+        <button id="m-btn-primary" class="btn-primary m-primary-btn">🎲 Roll</button>
+        <button class="m-nav-btn" data-sheet="build">
+          <span>🏗️</span><small>Build</small>
+          <span id="dot-build" class="notif-dot hidden"></span>
+        </button>
+        <button class="m-nav-btn" data-sheet="trade">
+          <span>🤝</span><small>Trade</small>
+        </button>
+        <button class="m-nav-btn" data-sheet="cards">
+          <span>🃏</span><small>Cards</small>
+          <span id="badge-dev-count" class="notif-count hidden">0</span>
+        </button>
+        <button class="m-nav-btn" data-sheet="chat">
+          <span>💬</span><small>Chat</small>
+          <span id="dot-chat" class="notif-dot hidden"></span>
+        </button>
+      </div>
+    </div>
   </div>
 
-  <!-- MODAL -->
+  <!-- SLIDE-UP BOTTOM SHEET (NEVER BLOCKS FULL SCREEN, WORKS ON MOBILE & DESKTOP FOR TRADE) -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="bottom-sheet" class="bottom-sheet hidden">
+    <div class="sheet-header">
+      <h3 id="sheet-title">Panel</h3>
+      <button id="btn-close-sheet" class="btn-close">✕</button>
+    </div>
+    <div id="sheet-body" class="sheet-body"></div>
+  </div>
+
+  <!-- MODAL (FOR DISCARD, STEAL, GUIDE, GAME OVER) -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div id="modal-box" class="modal-box"></div>
   </div>

@@ -6,6 +6,7 @@ import {
   applyAction,
   serializeStateForPlayer,
   addLog,
+  addChat,
   getPlayer,
   getActivePlayer,
 } from "./gameEngine.js";
@@ -27,14 +28,13 @@ export class CatanRoom extends DurableObject {
     if (!this.state) {
       const saved = await this.ctx.storage.get("state");
       this.state = saved || createInitialRoomState(roomCode);
+      if (!this.state.chat) this.state.chat = [];
     }
     return this.state;
   }
 
   async saveState() {
-    if (this.state) {
-      await this.ctx.storage.put("state", this.state);
-    }
+    if (this.state) await this.ctx.storage.put("state", this.state);
   }
 
   async fetch(request) {
@@ -50,16 +50,11 @@ export class CatanRoom extends DurableObject {
 
     await this.loadState(roomCode);
 
-    // Find existing player by token (reconnection) or create new seat
     let player = this.state.players.find((p) => !p.isBot && p.token === token);
 
     if (!player) {
-      if (this.state.phase !== "LOBBY") {
-        return new Response("Game already started", { status: 403 });
-      }
-      if (this.state.players.length >= 4) {
-        return new Response("Room is full (max 4 players)", { status: 403 });
-      }
+      if (this.state.phase !== "LOBBY") return new Response("Game already started", { status: 403 });
+      if (this.state.players.length >= 4) return new Response("Room is full (max 4 players)", { status: 403 });
       const id = `p_${crypto.randomUUID().slice(0, 8)}`;
       player = createPlayer({
         id,
@@ -69,21 +64,16 @@ export class CatanRoom extends DurableObject {
         colorIndex: this.state.players.length,
       });
       this.state.players.push(player);
-      if (!this.state.hostId) {
-        this.state.hostId = player.id;
-      }
+      if (!this.state.hostId) this.state.hostId = player.id;
       addLog(this.state, `${player.name} joined the lobby.`);
     } else {
       player.connected = true;
-      if (playerName && this.state.phase === "LOBBY") {
-        player.name = playerName;
-      }
+      if (playerName && this.state.phase === "LOBBY") player.name = playerName;
     }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    // Hibernatable WebSocket API
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ playerId: player.id, roomCode });
 
@@ -108,7 +98,18 @@ export class CatanRoom extends DurableObject {
 
     const playerId = meta.playerId;
 
-    // Lobby controls (Host only)
+    // Live room chat (allowed anytime by any player)
+    if (msg.type === "CHAT") {
+      const player = getPlayer(this.state, playerId);
+      const text = String(msg.text || "").trim();
+      if (player && text) {
+        addChat(this.state, player, text);
+        await this.saveState();
+        this.broadcastState();
+      }
+      return;
+    }
+
     if (msg.type === "ADD_BOT") {
       if (this.state.phase !== "LOBBY") return this.sendError(ws, "Game already started.");
       if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can add AI bots.");
@@ -167,7 +168,6 @@ export class CatanRoom extends DurableObject {
       return;
     }
 
-    // Gameplay actions
     const result = applyAction(this.state, playerId, msg);
     if (result.error) {
       this.sendError(ws, result.error);
@@ -223,20 +223,14 @@ export class CatanRoom extends DurableObject {
 
     let changed = false;
 
-    // 1. Handle bot discards
     if (this.state.phase === "DISCARD") {
       const botId = this.state.pendingDiscards.find((id) => getPlayer(this.state, id)?.isBot);
       if (botId) {
         const bot = getPlayer(this.state, botId);
-        const res = applyAction(this.state, botId, {
-          type: "DISCARD",
-          resources: chooseBotDiscard(bot),
-        });
+        const res = applyAction(this.state, botId, { type: "DISCARD", resources: chooseBotDiscard(bot) });
         if (res.ok) changed = true;
       }
-    }
-    // 2. Handle bot responses to a human's trade offer
-    else if (this.state.activeTrade) {
+    } else if (this.state.activeTrade) {
       const bot = this.state.players.find(
         (p) =>
           p.isBot &&
@@ -250,9 +244,7 @@ export class CatanRoom extends DurableObject {
           if (res.ok) changed = true;
         }
       }
-    }
-    // 3. Handle active bot turn
-    else {
+    } else {
       const active = getActivePlayer(this.state);
       if (active?.isBot) {
         const action = chooseBotAction(this.state);
@@ -260,12 +252,9 @@ export class CatanRoom extends DurableObject {
           const res = applyAction(this.state, active.id, action);
           if (res.ok) {
             changed = true;
-          } else {
-            // Fallback: end turn if bot ever picks an invalid main-phase action
-            if (this.state.phase === "MAIN") {
-              applyAction(this.state, active.id, { type: "END_TURN" });
-              changed = true;
-            }
+          } else if (this.state.phase === "MAIN") {
+            applyAction(this.state, active.id, { type: "END_TURN" });
+            changed = true;
           }
         }
       }
@@ -279,9 +268,7 @@ export class CatanRoom extends DurableObject {
   }
 
   sendError(ws, message) {
-    try {
-      ws.send(JSON.stringify({ type: "ERROR", message }));
-    } catch {}
+    try { ws.send(JSON.stringify({ type: "ERROR", message })); } catch {}
   }
 
   broadcastState() {
@@ -289,12 +276,7 @@ export class CatanRoom extends DurableObject {
       const meta = ws.deserializeAttachment();
       if (!meta?.playerId) continue;
       try {
-        ws.send(
-          JSON.stringify({
-            type: "STATE",
-            state: serializeStateForPlayer(this.state, meta.playerId),
-          })
-        );
+        ws.send(JSON.stringify({ type: "STATE", state: serializeStateForPlayer(this.state, meta.playerId) }));
       } catch {}
     }
   }

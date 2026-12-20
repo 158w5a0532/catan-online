@@ -5,8 +5,6 @@ export { CatanRoom };
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
-    // WebSocket route: /api/room/:code/ws
     const match = url.pathname.match(/^\/api\/room\/([A-Za-z0-9_-]{2,20})\/ws$/);
     if (match) {
       const roomCode = match[1].toUpperCase();
@@ -16,7 +14,6 @@ export default {
       forwardUrl.searchParams.set("room", roomCode);
       return stub.fetch(new Request(forwardUrl, request));
     }
-
     return new Response("Not found", { status: 404 });
   },
 };

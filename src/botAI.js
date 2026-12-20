@@ -1,4 +1,3 @@
-// Rule-following AI Bot for Catan
 import {
   RESOURCES,
   COSTS,
@@ -35,7 +34,6 @@ export function chooseBotDiscard(player) {
   const give = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
   const copy = { ...player.resources };
   for (let i = 0; i < toDiscard; i++) {
-    // Discard whatever we have the most of
     const bestR = RESOURCES.reduce((a, b) => (copy[a] >= copy[b] ? a : b));
     copy[bestR] -= 1;
     give[bestR] += 1;
@@ -51,7 +49,6 @@ export function evaluateBotTradeResponse(state, bot) {
   if (!canAfford(bot.resources, trade.want)) {
     return { type: "RESPOND_TRADE", accept: false };
   }
-  // Accept if bot gets at least as many cards as it gives, and gains a resource it is low on
   const giveCount = totalResources(trade.give);
   const wantCount = totalResources(trade.want);
   const gainsNeeded = RESOURCES.some((r) => trade.give[r] > 0 && bot.resources[r] <= 1);
@@ -82,15 +79,12 @@ export function chooseBotAction(state) {
     }
 
     case "PRE_ROLL": {
-      // Play knight before rolling if robber is blocking one of our high-value hexes
       const hasKnight = !bot.devCardPlayedThisTurn &&
         bot.devCards.some((c) => c.type === "knight" && c.boughtTurn < state.turnNumber);
       const blockedUs = state.board.vertices.some(
         (v) => v.building?.playerId === bot.id && v.hexIds.includes(state.board.robberHexId)
       );
-      if (hasKnight && blockedUs) {
-        return { type: "PLAY_DEV_CARD", cardType: "knight" };
-      }
+      if (hasKnight && blockedUs) return { type: "PLAY_DEV_CARD", cardType: "knight" };
       return { type: "ROLL_DICE" };
     }
 
@@ -134,7 +128,6 @@ export function chooseBotAction(state) {
     }
 
     case "MAIN": {
-      // 1. Upgrade city
       if (bot.citiesBuilt < LIMITS.cities && canAfford(bot.resources, COSTS.city)) {
         const mySettlements = state.board.vertices.filter(
           (v) => v.building?.playerId === bot.id && v.building.type === "settlement"
@@ -145,7 +138,6 @@ export function chooseBotAction(state) {
         }
       }
 
-      // 2. Build settlement
       if (bot.settlementsBuilt < LIMITS.settlements && canAfford(bot.resources, COSTS.settlement)) {
         const legalV = state.board.vertices.filter((v) =>
           isVertexAvailableForSettlement(state, v.id, bot.id, false)
@@ -156,13 +148,10 @@ export function chooseBotAction(state) {
         }
       }
 
-      // 3. Play helpful dev card
       if (!bot.devCardPlayedThisTurn) {
         const playable = bot.devCards.find((c) => c.type !== "vp" && c.boughtTurn < state.turnNumber);
         if (playable) {
-          if (playable.type === "knight") {
-            return { type: "PLAY_DEV_CARD", cardType: "knight" };
-          }
+          if (playable.type === "knight") return { type: "PLAY_DEV_CARD", cardType: "knight" };
           if (playable.type === "road_building" && bot.roadsBuilt < LIMITS.roads) {
             return { type: "PLAY_DEV_CARD", cardType: "road_building" };
           }
@@ -177,11 +166,9 @@ export function chooseBotAction(state) {
         }
       }
 
-      // 4. Build road if it helps expand or we have spare wood+brick
       if (bot.roadsBuilt < LIMITS.roads && canAfford(bot.resources, COSTS.road)) {
         const legalE = state.board.edges.filter((e) => isEdgeAvailableForRoad(state, e.id, bot.id));
         if (legalE.length > 0 && (bot.roadsBuilt < 8 || totalResources(bot.resources) > 5)) {
-          // Prefer edge leading toward a buildable vertex
           legalE.sort((e1, e2) => {
             const s1 = Math.max(scoreVertex(state, e1.v1), scoreVertex(state, e1.v2));
             const s2 = Math.max(scoreVertex(state, e2.v1), scoreVertex(state, e2.v2));
@@ -191,12 +178,10 @@ export function chooseBotAction(state) {
         }
       }
 
-      // 5. Buy development card
       if (state.devDeck.length > 0 && canAfford(bot.resources, COSTS.devCard)) {
         return { type: "BUY_DEV_CARD" };
       }
 
-      // 6. Bank trade excess resources (if >= rate and low on another resource)
       for (const give of RESOURCES) {
         const rate = getPlayerTradeRate(state, bot.id, give);
         if (bot.resources[give] >= rate + (totalResources(bot.resources) > 7 ? 0 : 1)) {
