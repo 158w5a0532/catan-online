@@ -1,0 +1,973 @@
+// Authoritative 3-4 Player Catan Rules Engine
+
+export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
+export const PLAYER_COLORS = [
+  { name: "Crimson", hex: "#e11d48" },
+  { name: "Cobalt", hex: "#2563eb" },
+  { name: "Amber", hex: "#d97706" },
+  { name: "Emerald", hex: "#059669" },
+];
+
+export const COSTS = {
+  road: { wood: 1, brick: 1 },
+  settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
+  city: { wheat: 2, ore: 3 },
+  devCard: { sheep: 1, wheat: 1, ore: 1 },
+};
+
+export const LIMITS = {
+  roads: 15,
+  settlements: 5,
+  cities: 4,
+};
+
+export function emptyResources() {
+  return { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+}
+
+export function totalResources(res) {
+  return RESOURCES.reduce((sum, r) => sum + (res[r] || 0), 0);
+}
+
+export function canAfford(res, cost) {
+  for (const [k, v] of Object.entries(cost)) {
+    if ((res[k] || 0) < v) return false;
+  }
+  return true;
+}
+
+export function spendResources(res, cost) {
+  for (const [k, v] of Object.entries(cost)) {
+    res[k] -= v;
+  }
+}
+
+export function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Generate 19-hex board, 54 vertices, 72 edges, 9 coastal ports
+export function generateBoard() {
+  const R = 60;
+  const sqrt3 = Math.sqrt(3);
+
+  const coords = [];
+  for (let q = -2; q <= 2; q++) {
+    const r1 = Math.max(-2, -q - 2);
+    const r2 = Math.min(2, -q + 2);
+    for (let r = r1; r <= r2; r++) {
+      coords.push({ q, r });
+    }
+  }
+
+  const terrainBag = [
+    "wood", "wood", "wood", "wood",
+    "sheep", "sheep", "sheep", "sheep",
+    "wheat", "wheat", "wheat", "wheat",
+    "brick", "brick", "brick",
+    "ore", "ore", "ore",
+    "desert",
+  ];
+  const numberBag = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+
+  const isHexAdj = (a, b) => {
+    const dq = a.q - b.q;
+    const dr = a.r - b.r;
+    return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1;
+  };
+
+  let hexes = [];
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const terrains = shuffle(terrainBag);
+    const nums = shuffle(numberBag);
+    let ni = 0;
+    const candidate = coords.map((c, idx) => {
+      const terrain = terrains[idx];
+      const num = terrain === "desert" ? null : nums[ni++];
+      const x = R * sqrt3 * (c.q + c.r / 2);
+      const y = R * 1.5 * c.r;
+      return { id: idx, q: c.q, r: c.r, terrain, number: num, x: +x.toFixed(2), y: +y.toFixed(2) };
+    });
+
+    // Ensure no two 6/8 tokens are adjacent
+    let valid = true;
+    const hot = candidate.filter((h) => h.number === 6 || h.number === 8);
+    for (let i = 0; i < hot.length; i++) {
+      for (let j = i + 1; j < hot.length; j++) {
+        if (isHexAdj(hot[i], hot[j])) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) break;
+    }
+    if (valid) {
+      hexes = candidate;
+      break;
+    }
+  }
+
+  // Build vertices (54) and edges (72)
+  const vertexMap = new Map();
+  const vertices = [];
+  const edgeMap = new Map();
+  const edges = [];
+
+  function getOrCreateVertex(x, y) {
+    const key = `${Math.round(x * 10)},${Math.round(y * 10)}`;
+    if (vertexMap.has(key)) return vertexMap.get(key);
+    const id = vertices.length;
+    vertices.push({
+      id,
+      x: +x.toFixed(2),
+      y: +y.toFixed(2),
+      hexIds: [],
+      adjVertices: [],
+      adjEdges: [],
+      building: null, // { playerId, type: "settlement" | "city" }
+      port: null,     // "3:1" | "wood" | "brick" | "sheep" | "wheat" | "ore"
+    });
+    vertexMap.set(key, id);
+    return id;
+  }
+
+  function getOrCreateEdge(v1, v2, hexId) {
+    const a = Math.min(v1, v2);
+    const b = Math.max(v1, v2);
+    const key = `${a}-${b}`;
+    if (edgeMap.has(key)) {
+      const eId = edgeMap.get(key);
+      if (!edges[eId].hexIds.includes(hexId)) edges[eId].hexIds.push(hexId);
+      return eId;
+    }
+    const id = edges.length;
+    edges.push({
+      id,
+      v1: a,
+      v2: b,
+      hexIds: [hexId],
+      road: null, // { playerId }
+    });
+    edgeMap.set(key, id);
+    vertices[a].adjVertices.push(b);
+    vertices[b].adjVertices.push(a);
+    vertices[a].adjEdges.push(id);
+    vertices[b].adjEdges.push(id);
+    return id;
+  }
+
+  for (const hex of hexes) {
+    const cornerIds = [];
+    for (let k = 0; k < 6; k++) {
+      const angle = (Math.PI / 180) * (60 * k + 30);
+      const vx = hex.x + R * Math.cos(angle);
+      const vy = hex.y + R * Math.sin(angle);
+      const vid = getOrCreateVertex(vx, vy);
+      if (!vertices[vid].hexIds.includes(hex.id)) {
+        vertices[vid].hexIds.push(hex.id);
+      }
+      cornerIds.push(vid);
+    }
+    for (let k = 0; k < 6; k++) {
+      getOrCreateEdge(cornerIds[k], cornerIds[(k + 1) % 6], hex.id);
+    }
+  }
+
+  // Place 9 ports evenly around the 30-edge coastal ring
+  const coastalEdges = edges.filter((e) => e.hexIds.length === 1);
+  // Sort coastal edges by midpoint angle around (0,0)
+  coastalEdges.sort((e1, e2) => {
+    const mx1 = (vertices[e1.v1].x + vertices[e1.v2].x) / 2;
+    const my1 = (vertices[e1.v1].y + vertices[e1.v2].y) / 2;
+    const mx2 = (vertices[e2.v1].x + vertices[e2.v2].x) / 2;
+    const my2 = (vertices[e2.v1].y + vertices[e2.v2].y) / 2;
+    return Math.atan2(my1, mx1) - Math.atan2(my2, mx2);
+  });
+
+  const portTypes = shuffle([
+    "3:1", "3:1", "3:1", "3:1",
+    "wood", "brick", "sheep", "wheat", "ore",
+  ]);
+  const portIndices = [0, 3, 7, 10, 13, 17, 20, 23, 27];
+  const ports = [];
+
+  portIndices.forEach((cIdx, pIdx) => {
+    const edge = coastalEdges[cIdx];
+    const type = portTypes[pIdx];
+    const v1 = vertices[edge.v1];
+    const v2 = vertices[edge.v2];
+    const mx = (v1.x + v2.x) / 2;
+    const my = (v1.y + v2.y) / 2;
+    const dist = Math.hypot(mx, my) || 1;
+    const px = +(mx + (mx / dist) * 34).toFixed(2);
+    const py = +(my + (my / dist) * 34).toFixed(2);
+
+    v1.port = type;
+    v2.port = type;
+    ports.push({
+      id: pIdx,
+      type,
+      v1: edge.v1,
+      v2: edge.v2,
+      x: px,
+      y: py,
+    });
+  });
+
+  const desertHex = hexes.find((h) => h.terrain === "desert");
+  return {
+    hexes,
+    vertices,
+    edges,
+    ports,
+    robberHexId: desertHex ? desertHex.id : 0,
+  };
+}
+
+export function createDevDeck() {
+  return shuffle([
+    ...Array(14).fill("knight"),
+    ...Array(5).fill("vp"),
+    ...Array(2).fill("road_building"),
+    ...Array(2).fill("year_of_plenty"),
+    ...Array(2).fill("monopoly"),
+  ]);
+}
+
+export function createInitialRoomState(roomCode) {
+  return {
+    roomCode,
+    phase: "LOBBY", // LOBBY, SETUP_SETTLEMENT_1, SETUP_ROAD_1, SETUP_SETTLEMENT_2, SETUP_ROAD_2, PRE_ROLL, DISCARD, MOVE_ROBBER, STEAL, ROAD_BUILDING, MAIN, GAME_OVER
+    hostId: null,
+    players: [],
+    board: null,
+    devDeck: [],
+    turnIndex: 0,
+    turnNumber: 0,
+    dice: null,
+    lastSetupVertexId: null,
+    pendingDiscards: [],
+    stealTargets: [],
+    robberReturnPhase: "MAIN",
+    freeRoadsLeft: 0,
+    longestRoadPlayerId: null,
+    longestRoadLength: 4,
+    largestArmyPlayerId: null,
+    largestArmyCount: 2,
+    activeTrade: null,
+    winnerId: null,
+    log: [],
+  };
+}
+
+export function addLog(state, text) {
+  state.log.push({ id: Date.now() + Math.random(), text });
+  if (state.log.length > 60) state.log.shift();
+}
+
+export function createPlayer({ id, token, name, isBot, colorIndex }) {
+  return {
+    id,
+    token,
+    name,
+    isBot: !!isBot,
+    connected: !isBot,
+    color: PLAYER_COLORS[colorIndex % PLAYER_COLORS.length].hex,
+    colorName: PLAYER_COLORS[colorIndex % PLAYER_COLORS.length].name,
+    resources: emptyResources(),
+    devCards: [], // { id, type, boughtTurn }
+    devCardPlayedThisTurn: false,
+    knightsPlayed: 0,
+    roadsBuilt: 0,
+    settlementsBuilt: 0,
+    citiesBuilt: 0,
+  };
+}
+
+export function getPlayer(state, playerId) {
+  return state.players.find((p) => p.id === playerId);
+}
+
+export function getActivePlayer(state) {
+  return state.players[state.turnIndex];
+}
+
+export function startGame(state) {
+  if (state.players.length < 3 || state.players.length > 4) {
+    return { error: "Need 3 or 4 players (humans + AI bots) to start." };
+  }
+  state.board = generateBoard();
+  state.devDeck = createDevDeck();
+  state.players = shuffle(state.players);
+  state.players.forEach((p, idx) => {
+    p.color = PLAYER_COLORS[idx].hex;
+    p.colorName = PLAYER_COLORS[idx].name;
+    p.resources = emptyResources();
+    p.devCards = [];
+    p.devCardPlayedThisTurn = false;
+    p.knightsPlayed = 0;
+    p.roadsBuilt = 0;
+    p.settlementsBuilt = 0;
+    p.citiesBuilt = 0;
+  });
+  state.phase = "SETUP_SETTLEMENT_1";
+  state.turnIndex = 0;
+  state.turnNumber = 1;
+  state.dice = null;
+  state.lastSetupVertexId = null;
+  state.pendingDiscards = [];
+  state.stealTargets = [];
+  state.freeRoadsLeft = 0;
+  state.longestRoadPlayerId = null;
+  state.longestRoadLength = 4;
+  state.largestArmyPlayerId = null;
+  state.largestArmyCount = 2;
+  state.activeTrade = null;
+  state.winnerId = null;
+  state.log = [];
+  addLog(state, `Game started! ${state.players[0].name} places the first settlement.`);
+  return { ok: true };
+}
+
+// --- Rule Helpers ---
+
+export function isVertexAvailableForSettlement(state, vertexId, playerId, isSetup) {
+  const v = state.board.vertices[vertexId];
+  if (!v || v.building) return false;
+  // Distance rule: no adjacent building
+  for (const adjId of v.adjVertices) {
+    if (state.board.vertices[adjId].building) return false;
+  }
+  if (isSetup) return true;
+  // Normal play: must connect to at least one of player's roads
+  return v.adjEdges.some((eId) => state.board.edges[eId].road?.playerId === playerId);
+}
+
+export function isEdgeAvailableForRoad(state, edgeId, playerId, setupVertexId = null) {
+  const e = state.board.edges[edgeId];
+  if (!e || e.road) return false;
+  if (setupVertexId !== null) {
+    return e.v1 === setupVertexId || e.v2 === setupVertexId;
+  }
+  // Must touch player's building OR player's road through a vertex not blocked by opponent building
+  const endpoints = [e.v1, e.v2];
+  for (const vId of endpoints) {
+    const v = state.board.vertices[vId];
+    if (v.building?.playerId === playerId) return true;
+    if (v.building && v.building.playerId !== playerId) continue; // blocked
+    if (v.adjEdges.some((adjE) => adjE !== edgeId && state.board.edges[adjE].road?.playerId === playerId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getPlayerTradeRate(state, playerId, resource) {
+  let best = 4;
+  for (const v of state.board.vertices) {
+    if (v.building?.playerId === playerId && v.port) {
+      if (v.port === resource) return 2;
+      if (v.port === "3:1") best = Math.min(best, 3);
+    }
+  }
+  return best;
+}
+
+// Compute exact longest simple road path for a player
+export function computeLongestRoadForPlayer(state, playerId) {
+  const playerEdges = state.board.edges.filter((e) => e.road?.playerId === playerId);
+  if (playerEdges.length === 0) return 0;
+
+  const adj = new Map();
+  for (const e of playerEdges) {
+    if (!adj.has(e.v1)) adj.set(e.v1, []);
+    if (!adj.has(e.v2)) adj.set(e.v2, []);
+    adj.get(e.v1).push({ edgeId: e.id, to: e.v2 });
+    adj.get(e.v2).push({ edgeId: e.id, to: e.v1 });
+  }
+
+  let maxLen = 0;
+  const visitedEdges = new Set();
+
+  function dfs(vId, depth) {
+    if (depth > maxLen) maxLen = depth;
+    const v = state.board.vertices[vId];
+    // Cannot pass THROUGH an opponent's settlement/city (can start/end there)
+    if (depth > 0 && v.building && v.building.playerId !== playerId) {
+      return;
+    }
+    const neighbors = adj.get(vId) || [];
+    for (const { edgeId, to } of neighbors) {
+      if (visitedEdges.has(edgeId)) continue;
+      visitedEdges.add(edgeId);
+      dfs(to, depth + 1);
+      visitedEdges.delete(edgeId);
+    }
+  }
+
+  for (const startV of adj.keys()) {
+    dfs(startV, 0);
+  }
+  return maxLen;
+}
+
+export function updateLongestRoad(state) {
+  let bestLen = 4;
+  const lengths = new Map();
+  for (const p of state.players) {
+    const len = computeLongestRoadForPlayer(state, p.id);
+    lengths.set(p.id, len);
+  }
+
+  // If current holder still has >= 5, check if anyone strictly beats them or if they dropped below 5
+  const currentHolder = state.longestRoadPlayerId;
+  let currentHolderLen = currentHolder ? lengths.get(currentHolder) || 0 : 0;
+
+  let maxPlayerLen = 0;
+  for (const len of lengths.values()) {
+    if (len > maxPlayerLen) maxPlayerLen = len;
+  }
+
+  if (maxPlayerLen < 5) {
+    state.longestRoadPlayerId = null;
+    state.longestRoadLength = 4;
+    return;
+  }
+
+  if (currentHolder && currentHolderLen >= 5 && currentHolderLen === maxPlayerLen) {
+    state.longestRoadLength = currentHolderLen;
+    return;
+  }
+
+  const topPlayers = state.players.filter((p) => lengths.get(p.id) === maxPlayerLen);
+  if (topPlayers.length === 1) {
+    const newHolder = topPlayers[0];
+    if (state.longestRoadPlayerId !== newHolder.id) {
+      state.longestRoadPlayerId = newHolder.id;
+      addLog(state, `${newHolder.name} claimed Longest Road (${maxPlayerLen})!`);
+    }
+    state.longestRoadLength = maxPlayerLen;
+  } else {
+    // Tie after a road was broken: if current holder isn't tied at top, nobody holds it
+    if (!currentHolder || currentHolderLen < maxPlayerLen) {
+      state.longestRoadPlayerId = null;
+      state.longestRoadLength = 4;
+    }
+  }
+}
+
+export function updateLargestArmy(state, player) {
+  if (player.knightsPlayed >= 3 && player.knightsPlayed > state.largestArmyCount) {
+    state.largestArmyCount = player.knightsPlayed;
+    if (state.largestArmyPlayerId !== player.id) {
+      state.largestArmyPlayerId = player.id;
+      addLog(state, `${player.name} claimed Largest Army (${player.knightsPlayed} Knights)!`);
+    }
+  }
+}
+
+export function calculateVP(state, player, includeSecret = true) {
+  let vp = player.settlementsBuilt + player.citiesBuilt * 2;
+  if (state.longestRoadPlayerId === player.id) vp += 2;
+  if (state.largestArmyPlayerId === player.id) vp += 2;
+  if (includeSecret) {
+    vp += player.devCards.filter((c) => c.type === "vp").length;
+  }
+  return vp;
+}
+
+export function checkVictory(state) {
+  const active = getActivePlayer(state);
+  if (!active) return false;
+  if (calculateVP(state, active, true) >= 10) {
+    state.winnerId = active.id;
+    state.phase = "GAME_OVER";
+    state.activeTrade = null;
+    addLog(state, `🏆 ${active.name} wins with ${calculateVP(state, active, true)} Victory Points!`);
+    return true;
+  }
+  return false;
+}
+
+// --- Action Dispatcher ---
+
+export function applyAction(state, playerId, action) {
+  if (state.phase === "GAME_OVER" || state.phase === "LOBBY") {
+    return { error: "Game is not currently in progress." };
+  }
+
+  const player = getPlayer(state, playerId);
+  if (!player) return { error: "Unknown player." };
+
+  const active = getActivePlayer(state);
+
+  // Actions allowed for non-active players: DISCARD and RESPOND_TRADE
+  if (action.type === "DISCARD") {
+    if (state.phase !== "DISCARD") return { error: "Not in discard phase." };
+    if (!state.pendingDiscards.includes(playerId)) return { error: "You do not need to discard." };
+    const total = totalResources(player.resources);
+    const required = Math.floor(total / 2);
+    const give = action.resources || {};
+    let sum = 0;
+    for (const r of RESOURCES) {
+      const amt = Number(give[r] || 0);
+      if (!Number.isInteger(amt) || amt < 0 || amt > player.resources[r]) {
+        return { error: "Invalid discard selection." };
+      }
+      sum += amt;
+    }
+    if (sum !== required) return { error: `You must discard exactly ${required} cards.` };
+    for (const r of RESOURCES) {
+      player.resources[r] -= Number(give[r] || 0);
+    }
+    state.pendingDiscards = state.pendingDiscards.filter((id) => id !== playerId);
+    addLog(state, `${player.name} discarded ${required} cards.`);
+    if (state.pendingDiscards.length === 0) {
+      state.phase = "MOVE_ROBBER";
+    }
+    return { ok: true };
+  }
+
+  if (action.type === "RESPOND_TRADE") {
+    if (!state.activeTrade) return { error: "No active trade offer." };
+    if (state.activeTrade.fromPlayerId === playerId) return { error: "Cannot respond to your own trade." };
+    if (action.accept) {
+      const proposer = getPlayer(state, state.activeTrade.fromPlayerId);
+      if (!canAfford(proposer.resources, state.activeTrade.give)) {
+        state.activeTrade = null;
+        return { error: "Proposer no longer has those resources." };
+      }
+      if (!canAfford(player.resources, state.activeTrade.want)) {
+        return { error: "You don't have the requested resources." };
+      }
+      for (const r of RESOURCES) {
+        const g = state.activeTrade.give[r] || 0;
+        const w = state.activeTrade.want[r] || 0;
+        proposer.resources[r] += w - g;
+        player.resources[r] += g - w;
+      }
+      addLog(state, `${player.name} accepted ${proposer.name}'s trade offer!`);
+      state.activeTrade = null;
+      return { ok: true };
+    } else {
+      if (!state.activeTrade.declinedBy.includes(playerId)) {
+        state.activeTrade.declinedBy.push(playerId);
+      }
+      addLog(state, `${player.name} declined the trade.`);
+      if (state.activeTrade.declinedBy.length >= state.players.length - 1) {
+        state.activeTrade = null;
+      }
+      return { ok: true };
+    }
+  }
+
+  // All remaining actions require active player
+  if (active.id !== playerId) {
+    return { error: "It is not your turn." };
+  }
+
+  switch (action.type) {
+    case "PLACE_SETTLEMENT": {
+      const { vertexId } = action;
+      const isSetup = state.phase === "SETUP_SETTLEMENT_1" || state.phase === "SETUP_SETTLEMENT_2";
+      if (!isSetup && state.phase !== "MAIN") return { error: "Cannot build settlement now." };
+      if (player.settlementsBuilt >= LIMITS.settlements) return { error: "No settlements remaining." };
+      if (!isVertexAvailableForSettlement(state, vertexId, playerId, isSetup)) {
+        return { error: "Invalid settlement location." };
+      }
+      if (!isSetup) {
+        if (!canAfford(player.resources, COSTS.settlement)) return { error: "Not enough resources." };
+        spendResources(player.resources, COSTS.settlement);
+      }
+      state.board.vertices[vertexId].building = { playerId, type: "settlement" };
+      player.settlementsBuilt += 1;
+      addLog(state, `${player.name} built a settlement.`);
+
+      if (state.phase === "SETUP_SETTLEMENT_1") {
+        state.lastSetupVertexId = vertexId;
+        state.phase = "SETUP_ROAD_1";
+      } else if (state.phase === "SETUP_SETTLEMENT_2") {
+        state.lastSetupVertexId = vertexId;
+        // Grant starting resources from adjacent hexes
+        const gained = [];
+        for (const hId of state.board.vertices[vertexId].hexIds) {
+          const hex = state.board.hexes[hId];
+          if (hex.terrain !== "desert") {
+            player.resources[hex.terrain] += 1;
+            gained.push(hex.terrain);
+          }
+        }
+        if (gained.length) {
+          addLog(state, `${player.name} collected starting resources (${gained.join(", ")}).`);
+        }
+        state.phase = "SETUP_ROAD_2";
+      } else {
+        updateLongestRoad(state); // Building a settlement can split an opponent's road
+        checkVictory(state);
+      }
+      return { ok: true };
+    }
+
+    case "PLACE_ROAD": {
+      const { edgeId } = action;
+      const isSetup = state.phase === "SETUP_ROAD_1" || state.phase === "SETUP_ROAD_2";
+      const isFree = state.phase === "ROAD_BUILDING";
+      if (!isSetup && !isFree && state.phase !== "MAIN") return { error: "Cannot build road now." };
+      if (player.roadsBuilt >= LIMITS.roads) return { error: "No roads remaining." };
+      if (!isEdgeAvailableForRoad(state, edgeId, playerId, isSetup ? state.lastSetupVertexId : null)) {
+        return { error: "Invalid road location." };
+      }
+      if (!isSetup && !isFree) {
+        if (!canAfford(player.resources, COSTS.road)) return { error: "Not enough resources." };
+        spendResources(player.resources, COSTS.road);
+      }
+      state.board.edges[edgeId].road = { playerId };
+      player.roadsBuilt += 1;
+      addLog(state, `${player.name} built a road.`);
+
+      if (state.phase === "SETUP_ROAD_1") {
+        if (state.turnIndex < state.players.length - 1) {
+          state.turnIndex += 1;
+          state.phase = "SETUP_SETTLEMENT_1";
+        } else {
+          state.phase = "SETUP_SETTLEMENT_2";
+        }
+      } else if (state.phase === "SETUP_ROAD_2") {
+        if (state.turnIndex > 0) {
+          state.turnIndex -= 1;
+          state.phase = "SETUP_SETTLEMENT_2";
+        } else {
+          state.phase = "PRE_ROLL";
+          state.turnNumber = 1;
+          addLog(state, `Setup complete! ${state.players[0].name}'s turn to roll.`);
+        }
+      } else if (state.phase === "ROAD_BUILDING") {
+        updateLongestRoad(state);
+        state.freeRoadsLeft -= 1;
+        const anyLegal = state.board.edges.some((e) => isEdgeAvailableForRoad(state, e.id, playerId));
+        if (state.freeRoadsLeft <= 0 || player.roadsBuilt >= LIMITS.roads || !anyLegal) {
+          state.freeRoadsLeft = 0;
+          state.phase = "MAIN";
+        }
+        checkVictory(state);
+      } else {
+        updateLongestRoad(state);
+        checkVictory(state);
+      }
+      return { ok: true };
+    }
+
+    case "UPGRADE_CITY": {
+      if (state.phase !== "MAIN") return { error: "Can only upgrade during main phase." };
+      const v = state.board.vertices[action.vertexId];
+      if (!v || !v.building || v.building.playerId !== playerId || v.building.type !== "settlement") {
+        return { error: "Select one of your settlements to upgrade." };
+      }
+      if (player.citiesBuilt >= LIMITS.cities) return { error: "No cities remaining." };
+      if (!canAfford(player.resources, COSTS.city)) return { error: "Not enough resources." };
+      spendResources(player.resources, COSTS.city);
+      v.building.type = "city";
+      player.settlementsBuilt -= 1;
+      player.citiesBuilt += 1;
+      addLog(state, `${player.name} upgraded a settlement to a city.`);
+      checkVictory(state);
+      return { ok: true };
+    }
+
+    case "ROLL_DICE": {
+      if (state.phase !== "PRE_ROLL") return { error: "Cannot roll dice now." };
+      const d1 = 1 + Math.floor(Math.random() * 6);
+      const d2 = 1 + Math.floor(Math.random() * 6);
+      const sum = d1 + d2;
+      state.dice = [d1, d2];
+      addLog(state, `${player.name} rolled ${d1} + ${d2} = ${sum}.`);
+
+      if (sum === 7) {
+        state.robberReturnPhase = "MAIN";
+        state.pendingDiscards = state.players
+          .filter((p) => totalResources(p.resources) > 7)
+          .map((p) => p.id);
+        if (state.pendingDiscards.length > 0) {
+          state.phase = "DISCARD";
+          addLog(state, `A 7 was rolled! Players with >7 cards must discard half.`);
+        } else {
+          state.phase = "MOVE_ROBBER";
+          addLog(state, `${player.name} must move the robber.`);
+        }
+      } else {
+        // Produce resources
+        const gains = new Map();
+        for (const hex of state.board.hexes) {
+          if (hex.number !== sum || hex.id === state.board.robberHexId) continue;
+          for (const v of state.board.vertices) {
+            if (v.building && v.hexIds.includes(hex.id)) {
+              const amt = v.building.type === "city" ? 2 : 1;
+              const owner = getPlayer(state, v.building.playerId);
+              owner.resources[hex.terrain] += amt;
+              if (!gains.has(owner.name)) gains.set(owner.name, []);
+              gains.get(owner.name).push(`${amt} ${hex.terrain}`);
+            }
+          }
+        }
+        if (gains.size > 0) {
+          const summary = [...gains.entries()].map(([n, list]) => `${n} (+${list.join(", ")})`).join("; ");
+          addLog(state, `Production: ${summary}`);
+        } else {
+          addLog(state, `No resources produced.`);
+        }
+        state.phase = "MAIN";
+      }
+      return { ok: true };
+    }
+
+    case "MOVE_ROBBER": {
+      if (state.phase !== "MOVE_ROBBER") return { error: "Not in move robber phase." };
+      const hex = state.board.hexes[action.hexId];
+      if (!hex) return { error: "Invalid hex." };
+      if (hex.id === state.board.robberHexId) return { error: "Must move robber to a different hex." };
+      state.board.robberHexId = hex.id;
+      addLog(state, `${player.name} moved the robber to a ${hex.terrain} hex.`);
+
+      // Find eligible steal targets
+      const targetIds = new Set();
+      for (const v of state.board.vertices) {
+        if (v.building && v.building.playerId !== playerId && v.hexIds.includes(hex.id)) {
+          const opp = getPlayer(state, v.building.playerId);
+          if (totalResources(opp.resources) > 0) {
+            targetIds.add(opp.id);
+          }
+        }
+      }
+      const targets = [...targetIds];
+      if (targets.length === 0) {
+        state.phase = state.robberReturnPhase || "MAIN";
+      } else if (targets.length === 1) {
+        stealRandomCard(state, player, getPlayer(state, targets[0]));
+        state.phase = state.robberReturnPhase || "MAIN";
+      } else {
+        state.stealTargets = targets;
+        state.phase = "STEAL";
+      }
+      return { ok: true };
+    }
+
+    case "STEAL": {
+      if (state.phase !== "STEAL") return { error: "Not in steal phase." };
+      if (!state.stealTargets.includes(action.targetPlayerId)) {
+        return { error: "Invalid steal target." };
+      }
+      stealRandomCard(state, player, getPlayer(state, action.targetPlayerId));
+      state.stealTargets = [];
+      state.phase = state.robberReturnPhase || "MAIN";
+      return { ok: true };
+    }
+
+    case "BUY_DEV_CARD": {
+      if (state.phase !== "MAIN") return { error: "Can only buy dev cards during main phase." };
+      if (state.devDeck.length === 0) return { error: "Development card deck is empty." };
+      if (!canAfford(player.resources, COSTS.devCard)) return { error: "Not enough resources." };
+      spendResources(player.resources, COSTS.devCard);
+      const type = state.devDeck.pop();
+      player.devCards.push({
+        id: `dc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        type,
+        boughtTurn: state.turnNumber,
+      });
+      addLog(state, `${player.name} bought a Development Card.`);
+      checkVictory(state);
+      return { ok: true };
+    }
+
+    case "PLAY_DEV_CARD": {
+      if (state.phase !== "MAIN" && state.phase !== "PRE_ROLL") {
+        return { error: "Cannot play a development card right now." };
+      }
+      if (player.devCardPlayedThisTurn) {
+        return { error: "You can only play one development card per turn." };
+      }
+      const idx = player.devCards.findIndex((c) => c.type === action.cardType && c.boughtTurn < state.turnNumber);
+      if (idx === -1) {
+        return { error: "No playable card of that type (cards bought this turn cannot be played yet)." };
+      }
+      if (action.cardType === "vp") {
+        return { error: "Victory Point cards are counted automatically." };
+      }
+      if (state.phase === "PRE_ROLL" && action.cardType !== "knight") {
+        return { error: "Only a Knight can be played before rolling the dice." };
+      }
+
+      player.devCards.splice(idx, 1);
+      player.devCardPlayedThisTurn = true;
+
+      if (action.cardType === "knight") {
+        player.knightsPlayed += 1;
+        addLog(state, `${player.name} played a Knight! (Total: ${player.knightsPlayed})`);
+        updateLargestArmy(state, player);
+        if (checkVictory(state)) return { ok: true };
+        state.robberReturnPhase = state.phase;
+        state.phase = "MOVE_ROBBER";
+      } else if (action.cardType === "road_building") {
+        addLog(state, `${player.name} played Road Building (place up to 2 free roads).`);
+        const remaining = LIMITS.roads - player.roadsBuilt;
+        const anyLegal = state.board.edges.some((e) => isEdgeAvailableForRoad(state, e.id, playerId));
+        if (remaining > 0 && anyLegal) {
+          state.freeRoadsLeft = Math.min(2, remaining);
+          state.phase = "ROAD_BUILDING";
+        }
+      } else if (action.cardType === "year_of_plenty") {
+        const r1 = action.res1;
+        const r2 = action.res2;
+        if (!RESOURCES.includes(r1) || !RESOURCES.includes(r2)) {
+          return { error: "Choose two valid resources for Year of Plenty." };
+        }
+        player.resources[r1] += 1;
+        player.resources[r2] += 1;
+        addLog(state, `${player.name} played Year of Plenty (+1 ${r1}, +1 ${r2}).`);
+      } else if (action.cardType === "monopoly") {
+        const res = action.resource;
+        if (!RESOURCES.includes(res)) return { error: "Choose a valid resource for Monopoly." };
+        let stolen = 0;
+        for (const opp of state.players) {
+          if (opp.id === playerId) continue;
+          const amt = opp.resources[res];
+          if (amt > 0) {
+            opp.resources[res] = 0;
+            player.resources[res] += amt;
+            stolen += amt;
+          }
+        }
+        addLog(state, `${player.name} played Monopoly on ${res} and took ${stolen} cards!`);
+      }
+      return { ok: true };
+    }
+
+    case "BANK_TRADE": {
+      if (state.phase !== "MAIN") return { error: "Can only trade during main phase." };
+      const { give, receive } = action;
+      if (!RESOURCES.includes(give) || !RESOURCES.includes(receive) || give === receive) {
+        return { error: "Invalid bank trade resources." };
+      }
+      const rate = getPlayerTradeRate(state, playerId, give);
+      if (player.resources[give] < rate) {
+        return { error: `Need ${rate} ${give} for this trade.` };
+      }
+      player.resources[give] -= rate;
+      player.resources[receive] += 1;
+      addLog(state, `${player.name} traded ${rate} ${give} for 1 ${receive} with the bank.`);
+      return { ok: true };
+    }
+
+    case "OFFER_TRADE": {
+      if (state.phase !== "MAIN") return { error: "Can only offer trades during main phase." };
+      const give = emptyResources();
+      const want = emptyResources();
+      let gSum = 0;
+      let wSum = 0;
+      for (const r of RESOURCES) {
+        give[r] = Math.max(0, Math.floor(Number(action.give?.[r] || 0)));
+        want[r] = Math.max(0, Math.floor(Number(action.want?.[r] || 0)));
+        gSum += give[r];
+        wSum += want[r];
+      }
+      if (gSum === 0 || wSum === 0) return { error: "Offer must include both give and want resources." };
+      if (!canAfford(player.resources, give)) return { error: "You don't have the offered resources." };
+      state.activeTrade = {
+        id: Date.now(),
+        fromPlayerId: playerId,
+        give,
+        want,
+        declinedBy: [],
+      };
+      addLog(state, `${player.name} proposed a player trade.`);
+      return { ok: true };
+    }
+
+    case "CANCEL_TRADE": {
+      if (state.activeTrade && state.activeTrade.fromPlayerId === playerId) {
+        state.activeTrade = null;
+        addLog(state, `${player.name} cancelled the trade offer.`);
+      }
+      return { ok: true };
+    }
+
+    case "END_TURN": {
+      if (state.phase !== "MAIN") return { error: "Cannot end turn right now." };
+      state.activeTrade = null;
+      player.devCardPlayedThisTurn = false;
+      state.turnIndex = (state.turnIndex + 1) % state.players.length;
+      state.turnNumber += 1;
+      state.phase = "PRE_ROLL";
+      state.dice = null;
+      addLog(state, `--- ${getActivePlayer(state).name}'s turn ---`);
+      return { ok: true };
+    }
+
+    default:
+      return { error: `Unknown action: ${action.type}` };
+  }
+}
+
+function stealRandomCard(state, thief, victim) {
+  const pool = [];
+  for (const r of RESOURCES) {
+    for (let i = 0; i < victim.resources[r]; i++) pool.push(r);
+  }
+  if (pool.length === 0) return;
+  const stolen = pool[Math.floor(Math.random() * pool.length)];
+  victim.resources[stolen] -= 1;
+  thief.resources[stolen] += 1;
+  addLog(state, `${thief.name} stole 1 card from ${victim.name}.`);
+}
+
+// Authoritative view filter: NEVER leak opponents' hidden cards or remaining deck!
+export function serializeStateForPlayer(state, viewerId) {
+  const revealAll = state.phase === "GAME_OVER";
+  return {
+    roomCode: state.roomCode,
+    phase: state.phase,
+    hostId: state.hostId,
+    turnIndex: state.turnIndex,
+    turnNumber: state.turnNumber,
+    dice: state.dice,
+    lastSetupVertexId: state.lastSetupVertexId,
+    pendingDiscards: state.pendingDiscards,
+    stealTargets: state.stealTargets,
+    freeRoadsLeft: state.freeRoadsLeft,
+    longestRoadPlayerId: state.longestRoadPlayerId,
+    longestRoadLength: state.longestRoadLength,
+    largestArmyPlayerId: state.largestArmyPlayerId,
+    largestArmyCount: state.largestArmyCount,
+    activeTrade: state.activeTrade,
+    winnerId: state.winnerId,
+    devDeckCount: state.devDeck.length,
+    board: state.board,
+    log: state.log,
+    youId: viewerId,
+    players: state.players.map((p) => {
+      const isSelf = p.id === viewerId;
+      return {
+        id: p.id,
+        name: p.name,
+        isBot: p.isBot,
+        connected: p.connected,
+        color: p.color,
+        colorName: p.colorName,
+        knightsPlayed: p.knightsPlayed,
+        roadsBuilt: p.roadsBuilt,
+        settlementsBuilt: p.settlementsBuilt,
+        citiesBuilt: p.citiesBuilt,
+        resourceCount: totalResources(p.resources),
+        devCardCount: p.devCards.length,
+        vpVisible: calculateVP(state, p, revealAll || isSelf),
+        resources: isSelf || revealAll ? p.resources : null,
+        devCards: isSelf || revealAll ? p.devCards : null,
+        devCardPlayedThisTurn: isSelf ? p.devCardPlayedThisTurn : false,
+      };
+    }),
+  };
+}
