@@ -2,6 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import {
   createInitialRoomState,
   createPlayer,
+  generateBoard,
+  swapBoardTiles,
+  swapBoardNumbers,
   startGame,
   applyAction,
   serializeStateForPlayer,
@@ -17,11 +20,14 @@ import {
 } from "./botAI.js";
 
 const BOT_NAMES = ["Bot Ada", "Bot Alan", "Bot Grace", "Bot Linus"];
+const IDLE_CLEANUP_MS = 6 * 60 * 60 * 1000; // 6 hours of zero connected humans -> delete room SQLite data
+const CHAT_COOLDOWN_MS = 1000; // 1 message per second per player
 
 export class CatanRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.state = null;
+    this.lastChatAt = new Map();
   }
 
   async loadState(roomCode = "ROOM") {
@@ -29,16 +35,48 @@ export class CatanRoom extends DurableObject {
       const saved = await this.ctx.storage.get("state");
       this.state = saved || createInitialRoomState(roomCode);
       if (!this.state.chat) this.state.chat = [];
+      if (this.state.phase === "LOBBY" && !this.state.board) this.state.board = generateBoard();
     }
     return this.state;
   }
 
   async saveState() {
-    if (this.state) await this.ctx.storage.put("state", this.state);
+    if (this.state) {
+      this.state.lastActivity = Date.now();
+      await this.ctx.storage.put("state", this.state);
+    }
+  }
+
+  ensureActiveHost() {
+    if (!this.state) return;
+    const currentHost = this.state.players.find((p) => p.id === this.state.hostId);
+    if (currentHost && !currentHost.isBot && currentHost.connected) return;
+    const nextHuman = this.state.players.find((p) => !p.isBot && p.connected);
+    if (nextHuman && nextHuman.id !== this.state.hostId) {
+      this.state.hostId = nextHuman.id;
+      addLog(this.state, `${nextHuman.name} is now the room host.`);
+    }
   }
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    // Preflight join check (returns clear JSON reason if room is full or already started)
+    if (url.pathname === "/check") {
+      const roomCode = (url.searchParams.get("room") || "CATAN").toUpperCase();
+      const token = url.searchParams.get("token") || "";
+      await this.loadState(roomCode);
+      const existing = token ? this.state.players.find((p) => !p.isBot && p.token === token) : null;
+      if (existing) return Response.json({ ok: true, reconnect: true });
+      if (this.state.phase !== "LOBBY") {
+        return Response.json({ ok: false, error: "That game has already started. Use a new room code." }, { status: 403 });
+      }
+      if (this.state.players.length >= 4) {
+        return Response.json({ ok: false, error: "Room is full (4/4 players). Use a new room code." }, { status: 403 });
+      }
+      return Response.json({ ok: true });
+    }
+
     const upgradeHeader = request.headers.get("Upgrade");
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
@@ -71,6 +109,8 @@ export class CatanRoom extends DurableObject {
       if (playerName && this.state.phase === "LOBBY") player.name = playerName;
     }
 
+    this.ensureActiveHost();
+
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
@@ -79,6 +119,7 @@ export class CatanRoom extends DurableObject {
 
     await this.saveState();
     this.broadcastState();
+    await this.scheduleNextAlarm();
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -98,11 +139,45 @@ export class CatanRoom extends DurableObject {
 
     const playerId = meta.playerId;
 
-    // Live room chat (allowed anytime by any player)
+
+    // Cleanly leave room
+    if (msg.type === "LEAVE_ROOM") {
+      const idx = this.state.players.findIndex((p) => p.id === playerId);
+      if (idx !== -1) {
+        const p = this.state.players[idx];
+        if (this.state.phase === "LOBBY") {
+          this.state.players.splice(idx, 1);
+          addLog(this.state, `${p.name} left the lobby.`);
+        } else {
+          p.connected = false;
+          addLog(this.state, `${p.name} left the game.`);
+        }
+        this.ensureActiveHost();
+        await this.saveState();
+        this.broadcastState();
+        await this.scheduleNextAlarm();
+      }
+      try { ws.close(4002, "Left room"); } catch {}
+      return;
+    }
+
+    // Heartbeat ping
+    if (msg.type === "PING") {
+      try { ws.send(JSON.stringify({ type: "PONG" })); } catch {}
+      return;
+    }
+
+    // Live room chat with anti-spam rate limit
     if (msg.type === "CHAT") {
+      const now = Date.now();
+      const prev = this.lastChatAt.get(playerId) || 0;
+      if (now - prev < CHAT_COOLDOWN_MS) {
+        return this.sendError(ws, "Slow down — wait a second before sending another message.");
+      }
       const player = getPlayer(this.state, playerId);
       const text = String(msg.text || "").trim();
       if (player && text) {
+        this.lastChatAt.set(playerId, now);
         addChat(this.state, player, text);
         await this.saveState();
         this.broadcastState();
@@ -131,16 +206,77 @@ export class CatanRoom extends DurableObject {
       return;
     }
 
-    if (msg.type === "REMOVE_BOT") {
-      if (this.state.phase !== "LOBBY") return this.sendError(ws, "Game already started.");
-      if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can remove AI bots.");
-      const idx = this.state.players.findIndex((p) => p.id === msg.botId && p.isBot);
+    if (msg.type === "REMOVE_BOT" || msg.type === "KICK_PLAYER") {
+      if (this.state.phase !== "LOBBY") return this.sendError(ws, "Can only remove seats in the lobby.");
+      if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can remove seats.");
+      const targetId = msg.botId || msg.playerId;
+      if (targetId === playerId) return this.sendError(ws, "You cannot remove yourself.");
+      const idx = this.state.players.findIndex((p) => p.id === targetId);
       if (idx !== -1) {
         const removed = this.state.players.splice(idx, 1)[0];
-        addLog(this.state, `${removed.name} removed from lobby.`);
+        addLog(this.state, `${removed.name} was removed from the lobby.`);
+        // Close kicked player's socket if open
+        for (const s of this.ctx.getWebSockets()) {
+          if (s.deserializeAttachment()?.playerId === targetId) {
+            try { s.close(4001, "Removed from lobby"); } catch {}
+          }
+        }
         await this.saveState();
         this.broadcastState();
       }
+      return;
+    }
+
+    // Mid-game Bot Takeover for a disconnected human (prevents permanent soft-locks!)
+    if (msg.type === "REPLACE_WITH_BOT") {
+      if (this.state.phase === "LOBBY" || this.state.phase === "GAME_OVER") {
+        return this.sendError(ws, "Not during active gameplay.");
+      }
+      if (playerId !== this.state.hostId) {
+        return this.sendError(ws, "Only the host can assign a bot takeover.");
+      }
+      const target = getPlayer(this.state, msg.targetPlayerId);
+      if (!target || target.isBot || target.connected) {
+        return this.sendError(ws, "Player is still connected or already a bot.");
+      }
+      target.isBot = true;
+      target.connected = true;
+      if (!target.name.includes("(Bot)")) target.name = `${target.name} (Bot)`;
+      addLog(this.state, `🤖 AI Bot took over for disconnected player ${target.name}.`);
+      await this.saveState();
+      this.broadcastState();
+      await this.scheduleNextAlarm();
+      return;
+    }
+
+
+    if (msg.type === "SHUFFLE_BOARD") {
+      if (this.state.phase !== "LOBBY") return this.sendError(ws, "Board can only be shuffled before starting.");
+      if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can shuffle the board.");
+      this.state.board = generateBoard();
+      addLog(this.state, "Host shuffled the board layout.");
+      await this.saveState();
+      this.broadcastState();
+      return;
+    }
+
+    if (msg.type === "SWAP_TILES") {
+      if (this.state.phase !== "LOBBY") return this.sendError(ws, "Board can only be edited before starting.");
+      if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can adjust board tiles.");
+      const res = swapBoardTiles(this.state, Number(msg.hexIdA), Number(msg.hexIdB));
+      if (res.error) return this.sendError(ws, res.error);
+      await this.saveState();
+      this.broadcastState();
+      return;
+    }
+
+    if (msg.type === "SWAP_NUMBERS") {
+      if (this.state.phase !== "LOBBY") return this.sendError(ws, "Board can only be edited before starting.");
+      if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can adjust numbers.");
+      const res = swapBoardNumbers(this.state, Number(msg.hexIdA), Number(msg.hexIdB));
+      if (res.error) return this.sendError(ws, res.error);
+      await this.saveState();
+      this.broadcastState();
       return;
     }
 
@@ -153,15 +289,16 @@ export class CatanRoom extends DurableObject {
       if (res.error) return this.sendError(ws, res.error);
       await this.saveState();
       this.broadcastState();
-      await this.scheduleBotIfNeeded();
+      await this.scheduleNextAlarm();
       return;
     }
 
     if (msg.type === "BACK_TO_LOBBY") {
       if (playerId !== this.state.hostId) return this.sendError(ws, "Only the host can reset to lobby.");
       this.state.phase = "LOBBY";
-      this.state.board = null;
+      this.state.board = generateBoard();
       this.state.winnerId = null;
+      this.state.lastProduction = null;
       addLog(this.state, "Returned to lobby.");
       await this.saveState();
       this.broadcastState();
@@ -176,7 +313,7 @@ export class CatanRoom extends DurableObject {
 
     await this.saveState();
     this.broadcastState();
-    await this.scheduleBotIfNeeded();
+    await this.scheduleNextAlarm();
   }
 
   async webSocketClose(ws) {
@@ -185,9 +322,17 @@ export class CatanRoom extends DurableObject {
     await this.loadState(meta.roomCode);
     const p = getPlayer(this.state, meta.playerId);
     if (p && !p.isBot) {
-      p.connected = false;
-      await this.saveState();
-      this.broadcastState();
+      // Only mark disconnected if no other socket for this same player is open
+      const stillOpen = this.ctx.getWebSockets().some(
+        (s) => s !== ws && s.deserializeAttachment()?.playerId === meta.playerId
+      );
+      if (!stillOpen) {
+        p.connected = false;
+        this.ensureActiveHost();
+        await this.saveState();
+        this.broadcastState();
+        await this.scheduleNextAlarm();
+      }
     }
   }
 
@@ -195,31 +340,56 @@ export class CatanRoom extends DurableObject {
     await this.webSocketClose(ws);
   }
 
-  async scheduleBotIfNeeded() {
-    if (!this.state || this.state.phase === "LOBBY" || this.state.phase === "GAME_OVER") return;
+  async scheduleNextAlarm() {
+    if (!this.state) return;
 
-    const botNeedsDiscard = this.state.phase === "DISCARD" &&
-      this.state.pendingDiscards.some((id) => getPlayer(this.state, id)?.isBot);
+    const anyHumanConnected = this.state.players.some((p) => !p.isBot && p.connected);
 
-    const botNeedsTradeResponse = this.state.activeTrade &&
-      this.state.players.some(
-        (p) =>
-          p.isBot &&
-          p.id !== this.state.activeTrade.fromPlayerId &&
-          !this.state.activeTrade.declinedBy.includes(p.id)
-      );
+    // If game is active and a bot needs to act, run bot alarm in 850ms
+    if (this.state.phase !== "LOBBY" && this.state.phase !== "GAME_OVER" && anyHumanConnected) {
+      const botNeedsDiscard = this.state.phase === "DISCARD" &&
+        this.state.pendingDiscards.some((id) => getPlayer(this.state, id)?.isBot);
 
-    const active = getActivePlayer(this.state);
-    const botIsActive = active?.isBot && this.state.phase !== "DISCARD";
+      const botNeedsTradeResponse = this.state.activeTrade &&
+        this.state.players.some(
+          (p) =>
+            p.isBot &&
+            p.id !== this.state.activeTrade.fromPlayerId &&
+            !this.state.activeTrade.declinedBy.includes(p.id)
+        );
 
-    if (botNeedsDiscard || botNeedsTradeResponse || botIsActive) {
-      await this.ctx.storage.setAlarm(Date.now() + 850);
+      const active = getActivePlayer(this.state);
+      const botIsActive = active?.isBot && this.state.phase !== "DISCARD";
+
+      if (botNeedsDiscard || botNeedsTradeResponse || botIsActive) {
+        await this.ctx.storage.setAlarm(Date.now() + 850);
+        return;
+      }
+    }
+
+    // If nobody is connected, schedule automatic storage cleanup after 6 hours
+    if (!anyHumanConnected) {
+      await this.ctx.storage.setAlarm(Date.now() + IDLE_CLEANUP_MS);
     }
   }
 
   async alarm() {
     await this.loadState();
-    if (!this.state || this.state.phase === "LOBBY" || this.state.phase === "GAME_OVER") return;
+    if (!this.state) return;
+
+    const anyHumanConnected = this.state.players.some((p) => !p.isBot && p.connected);
+    if (!anyHumanConnected) {
+      const idleFor = Date.now() - (this.state.lastActivity || 0);
+      if (idleFor >= IDLE_CLEANUP_MS - 5000) {
+        await this.ctx.storage.deleteAll();
+        this.state = null;
+      } else {
+        await this.ctx.storage.setAlarm(Date.now() + (IDLE_CLEANUP_MS - idleFor));
+      }
+      return;
+    }
+
+    if (this.state.phase === "LOBBY" || this.state.phase === "GAME_OVER") return;
 
     let changed = false;
 
@@ -263,7 +433,7 @@ export class CatanRoom extends DurableObject {
     if (changed) {
       await this.saveState();
       this.broadcastState();
-      await this.scheduleBotIfNeeded();
+      await this.scheduleNextAlarm();
     }
   }
 

@@ -76,6 +76,12 @@ const HEX_PATTERNS_DEFS = `
     <radialGradient id="grad-desert" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#f5d08a"/><stop offset="100%" stop-color="#c29552"/>
     </radialGradient>
+    <filter id="hex-3d-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="4" flood-color="#020617" flood-opacity="0.55" />
+    </filter>
+    <filter id="piece-3d-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2" flood-color="#020617" flood-opacity="0.65" />
+    </filter>
   </defs>
 `;
 
@@ -168,16 +174,16 @@ function formatChatTextWithIcons(raw) {
 function renderQuickChatBar(container) {
   if (!container) return;
   container.innerHTML = `
-    <div class="qc-row">
+    <div class="qc-row-res">
       <button type="button" class="qc-mode-btn ${quickChatMode === "Need" ? "active" : ""}" data-qcm="Need">Need</button>
       <button type="button" class="qc-mode-btn ${quickChatMode === "Have" ? "active" : ""}" data-qcm="Have">Have</button>
       ${RESOURCES.map((r) => `<button type="button" class="qc-res-btn bg-${r}" data-qcr="${r}" title="${quickChatMode} ${RES_LABELS[r]}">${renderResArt(r)}</button>`).join("")}
     </div>
-    <div class="qc-row">
+    <div class="qc-row-react">
       <button type="button" class="qc-react-btn" data-qct="🤝 Want to trade?">🤝 Trade?</button>
-      <button type="button" class="qc-react-btn" data-qct="👍 Deal!">👍 Deal!</button>
+      <button type="button" class="qc-react-btn" data-qct="👍 Deal!">👍 Deal</button>
       <button type="button" class="qc-react-btn" data-qct="👎 No thanks">👎 No</button>
-      <button type="button" class="qc-react-btn" data-qct="🔥 Nice roll!">🔥 Nice!</button>
+      <button type="button" class="qc-react-btn" data-qct="🔥 Nice roll!">🔥 Nice</button>
     </div>
   `;
   container.querySelectorAll("[data-qcm]").forEach((b) => {
@@ -194,6 +200,282 @@ function renderQuickChatBar(container) {
   });
 }
 
+
+let lastDiceRollKey = null;
+let diceAnimTimer = null;
+
+function diePipsSvg(val) {
+  const map = {
+    1: [[20, 20]],
+    2: [[10, 10], [30, 30]],
+    3: [[10, 10], [20, 20], [30, 30]],
+    4: [[10, 10], [30, 10], [10, 30], [30, 30]],
+    5: [[10, 10], [30, 10], [20, 20], [10, 30], [30, 30]],
+    6: [[10, 9], [30, 9], [10, 20], [30, 20], [10, 31], [30, 31]],
+  };
+  const pips = map[val] || map[1];
+  const color = val === 1 ? "#dc2626" : "#0f172a";
+  return `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    ${pips.map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="4.2" fill="${color}" />`).join("")}
+  </svg>`;
+}
+
+function renderBoardDiceTray(isMyTurn) {
+  const tray = $("board-dice-tray");
+  if (!tray || !state) return;
+
+  const isSetup = state.phase.startsWith("SETUP_");
+  if (isSetup || state.phase === "LOBBY") {
+    tray.classList.add("hidden");
+    return;
+  }
+  tray.classList.remove("hidden");
+
+  const active = getActive();
+  const canRollNow = isMyTurn && state.phase === "PRE_ROLL";
+  tray.classList.toggle("can-roll", canRollNow);
+  tray.onclick = canRollNow ? requestRollDice : null;
+
+  const rollKey = state.dice ? `${state.turnNumber}:${state.dice[0]},${state.dice[1]}` : null;
+  const isNewRoll = rollKey && rollKey !== lastDiceRollKey;
+  if (rollKey) lastDiceRollKey = rollKey;
+
+  if (canRollNow) {
+    tray.innerHTML = `
+      <div class="dice-pair">
+        <div class="board-die">${diePipsSvg(5)}</div>
+        <div class="board-die">${diePipsSvg(6)}</div>
+      </div>
+      <div class="dice-tray-label" style="color:var(--accent)">🎲 Tap to Roll!</div>
+    `;
+    return;
+  }
+
+  if (!state.dice) {
+    tray.innerHTML = `
+      <div class="dice-pair" style="opacity:0.55">
+        <div class="board-die">${diePipsSvg(3)}</div>
+        <div class="board-die">${diePipsSvg(4)}</div>
+      </div>
+      <div class="dice-tray-label">${escapeHtml(active?.name || "")} rolling...</div>
+    `;
+    return;
+  }
+
+  const [d1, d2] = state.dice;
+  const sum = d1 + d2;
+  const isSeven = sum === 7;
+  const labelHtml = isSeven
+    ? `<span class="dice-sum-pill seven">7 ROBBER!</span>`
+    : `<span>${escapeHtml(active?.name || "")}</span><span class="dice-sum-pill">${sum}</span>`;
+
+  tray.innerHTML = `
+    <div class="dice-pair">
+      <div id="bd-1" class="board-die ${isNewRoll ? "rolling" : ""}">${diePipsSvg(d1)}</div>
+      <div id="bd-2" class="board-die ${isNewRoll ? "rolling-2" : ""}">${diePipsSvg(d2)}</div>
+    </div>
+    <div class="dice-tray-label">${labelHtml}</div>
+  `;
+
+  if (isNewRoll) {
+    playSound("dice");
+    clearInterval(diceAnimTimer);
+    let ticks = 0;
+    diceAnimTimer = setInterval(() => {
+      ticks++;
+      const el1 = $("bd-1");
+      const el2 = $("bd-2");
+      if (!el1 || !el2 || ticks >= 6) {
+        clearInterval(diceAnimTimer);
+        if (el1) el1.innerHTML = diePipsSvg(d1);
+        if (el2) el2.innerHTML = diePipsSvg(d2);
+        return;
+      }
+      el1.innerHTML = diePipsSvg(1 + Math.floor(Math.random() * 6));
+      el2.innerHTML = diePipsSvg(1 + Math.floor(Math.random() * 6));
+    }, 75);
+  }
+}
+
+
+// --- V6 PRIVATE PASSWORD, AUTO-RECONNECT, SOUND & ANIMATION STATE ---
+let authPassword = localStorage.getItem("settlers_pass") || "";
+let activeRoomName = "";
+let activeRoomCode = "";
+let reconnectAttempts = 0;
+let reconnectTimer = null;
+let heartbeatTimer = null;
+let intentionalClose = false;
+let gameOverDismissed = false;
+let prevMyResources = null;
+let gainedResources = new Set();
+let lastProdAnimId = null;
+let soundEnabled = localStorage.getItem("settlers_sound") !== "off";
+let audioCtx = null;
+
+function playSound(kind) {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    if (kind === "dice") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.start(now); osc.stop(now + 0.21);
+    } else if (kind === "gain") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(523, now);
+      osc.frequency.setValueAtTime(659, now + 0.07);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.start(now); osc.stop(now + 0.25);
+    } else if (kind === "build") {
+      osc.type = "square";
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.09);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.start(now); osc.stop(now + 0.13);
+    } else if (kind === "alert") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.setValueAtTime(240, now + 0.1);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.start(now); osc.stop(now + 0.23);
+    }
+  } catch {}
+}
+
+async function verifyPassword(pwd) {
+  try {
+    const res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pwd }),
+    });
+    const data = await res.json();
+    return !!data.ok;
+  } catch {
+    return false;
+  }
+}
+
+
+let rollInFlight = false;
+let lastSheetRenderKey = "";
+let mobileChatSubTab = "chat"; // "chat" | "log"
+
+async function copyInviteLink() {
+  const url = location.href;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      showToast("Invite link copied!");
+      return;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = url;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (ok) {
+      showToast("Invite link copied!");
+      return;
+    }
+  } catch {}
+  openModal(`
+    <h3>🔗 Copy Invite Link</h3>
+    <p class="subtitle">Select and copy this link to invite friends:</p>
+    <input id="fallback-link-inp" type="text" readonly value="${escapeHtml(url)}" />
+    <div class="modal-actions"><button class="btn-primary" id="m-link-close">Done</button></div>
+  `);
+  const inp = $("fallback-link-inp");
+  if (inp) { inp.focus(); inp.select(); }
+  $("m-link-close").onclick = closeModal;
+}
+
+function requestRollDice() {
+  if (rollInFlight) return;
+  rollInFlight = true;
+  send({ type: "ROLL_DICE" });
+  setTimeout(() => { rollInFlight = false; }, 1200);
+}
+
+function leaveCurrentRoom() {
+  intentionalClose = true;
+  clearTimeout(reconnectTimer);
+  clearInterval(heartbeatTimer);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({ type: "LEAVE_ROOM" })); } catch {}
+    ws.close();
+  }
+  ws = null;
+  state = null;
+  activeRoomCode = "";
+  buildMode = null;
+  closeBottomSheet();
+  closeModal();
+  showScreen("join-screen");
+}
+
+function openGameMenuModal() {
+  if (!state) return;
+  const isHost = state.youId === state.hostId;
+  const offlineHumans = state.players.filter((p) => !p.isBot && !p.connected);
+  const offlineHtml = isHost && offlineHumans.length > 0
+    ? `<div style="margin-bottom:12px">
+        <div class="section-title" style="margin-bottom:6px">Disconnected Players</div>
+        ${offlineHumans.map((p) => `<button class="btn-secondary full-width" style="margin-bottom:6px" data-menu-bot="${p.id}">🤖 Replace ${escapeHtml(p.name)} with AI Bot</button>`).join("")}
+      </div>`
+    : "";
+
+  openModal(`
+    <h3>⚙️ Game Menu (Room ${escapeHtml(state.roomCode)})</h3>
+    ${offlineHtml}
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn-secondary full-width" id="gm-copy">🔗 Copy Invite Link</button>
+      ${isHost ? '<button class="btn-secondary full-width" id="gm-lobby">🏠 Reset Match to Lobby</button>' : ""}
+      <button class="btn-danger full-width" id="gm-leave">🚪 Leave Room</button>
+      <button class="btn-primary full-width" id="gm-close">Resume Game</button>
+    </div>
+  `);
+
+  $("modal-box").querySelectorAll("[data-menu-bot]").forEach((b) => {
+    b.onclick = () => {
+      send({ type: "REPLACE_WITH_BOT", targetPlayerId: b.dataset.menuBot });
+      closeModal();
+    };
+  });
+  $("gm-copy").onclick = () => { closeModal(); copyInviteLink(); };
+  if ($("gm-lobby")) {
+    $("gm-lobby").onclick = () => {
+      closeModal();
+      send({ type: "BACK_TO_LOBBY" });
+    };
+  }
+  $("gm-leave").onclick = leaveCurrentRoom;
+  $("gm-close").onclick = closeModal;
+}
+
+let lobbySwapMode = "tiles"; // "tiles" | "numbers"
+let lobbySelectedHexId = null;
 let ws = null;
 let state = null;
 let buildMode = null;
@@ -257,32 +539,113 @@ function getMyPortRate(resource) {
   return rate;
 }
 
-function connectToRoom(name, roomCode) {
+async function connectToRoom(name, roomCode) {
   roomCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   if (!name.trim()) { $("join-error").textContent = "Please enter your name."; return; }
   if (roomCode.length < 2) { $("join-error").textContent = "Room code must be at least 2 characters."; return; }
   $("join-error").textContent = "";
-  localStorage.setItem("catan_name", name.trim());
+  $("btn-join").disabled = true;
 
   const token = getOrCreateToken(roomCode);
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(roomCode)}/ws?name=${encodeURIComponent(name.trim())}&token=${encodeURIComponent(token)}`;
+  try {
+    const res = await fetch(
+      `/api/room/${encodeURIComponent(roomCode)}/check?token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}`
+    );
+    const data = await res.json();
+    if (!data.ok) {
+      $("join-error").textContent = data.error || "Cannot join that room.";
+      $("btn-join").disabled = false;
+      playSound("alert");
+      return;
+    }
+  } catch {
+    $("join-error").textContent = "Network error. Check your connection and try again.";
+    $("btn-join").disabled = false;
+    return;
+  }
+  $("btn-join").disabled = false;
+
+  localStorage.setItem("catan_name", name.trim());
+  activeRoomName = name.trim();
+  activeRoomCode = roomCode;
+  reconnectAttempts = 0;
+  intentionalClose = false;
 
   const url = new URL(location.href);
   url.searchParams.set("room", roomCode);
   history.replaceState({}, "", url);
 
+  openRoomSocket();
+}
+
+function openRoomSocket() {
+  if (!activeRoomCode || !authPassword) return;
+  clearTimeout(reconnectTimer);
+  clearInterval(heartbeatTimer);
+
+  const token = getOrCreateToken(activeRoomCode);
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(activeRoomCode)}/ws?name=${encodeURIComponent(activeRoomName)}&token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}`;
+
   ws = new WebSocket(wsUrl);
+  ws.onopen = () => {
+    reconnectAttempts = 0;
+    $("conn-pill")?.classList.add("hidden");
+    heartbeatTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "PING" }));
+      }
+    }, 25000);
+  };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === "ERROR") { showToast(msg.message); return; }
+    if (msg.type === "PONG") return;
+    if (msg.type === "ERROR") { showToast(msg.message); playSound("alert"); return; }
     if (msg.type === "STATE") {
+      rollInFlight = false;
+      const prevPhase = state?.phase;
       state = msg.state;
+      if (prevPhase !== "GAME_OVER" && state.phase === "GAME_OVER") {
+        gameOverDismissed = false;
+      }
+      if (state.phase !== "GAME_OVER") {
+        gameOverDismissed = false;
+      }
       render();
     }
   };
-  ws.onclose = () => showToast("Disconnected. Refresh to reconnect.");
+  ws.onclose = (ev) => {
+    clearInterval(heartbeatTimer);
+    if (intentionalClose) return;
+    if (ev.code === 4001 || ev.code === 4002) {
+      if (ev.code === 4001) showToast("You were removed from the lobby.");
+      showScreen("join-screen");
+      return;
+    }
+    $("conn-pill")?.classList.remove("hidden");
+    if (reconnectAttempts < 8) {
+      const delay = Math.min(8000, 1000 * Math.pow(1.6, reconnectAttempts));
+      reconnectAttempts++;
+      reconnectTimer = setTimeout(openRoomSocket, delay);
+    } else {
+      showToast("Connection lost. Tap Refresh to rejoin.");
+    }
+  };
 }
+
+// Instant reconnect when waking a mobile phone screen or regaining network
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && activeRoomCode && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    reconnectAttempts = 0;
+    openRoomSocket();
+  }
+});
+window.addEventListener("online", () => {
+  if (activeRoomCode && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    reconnectAttempts = 0;
+    openRoomSocket();
+  }
+});
 
 // --- Initialization ---
 (function init() {
@@ -290,16 +653,74 @@ function connectToRoom(name, roomCode) {
   $("input-name").value = localStorage.getItem("catan_name") || "";
   $("input-room").value = (params.get("room") || randomRoomCode()).toUpperCase();
 
+  // Sound toggle button
+  const soundBtn = $("btn-sound");
+  soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+  soundBtn.onclick = () => {
+    soundEnabled = !soundEnabled;
+    localStorage.setItem("settlers_sound", soundEnabled ? "on" : "off");
+    soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+  };
+
+  // Private Password Gate logic
+  $("auth-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const pwd = $("input-password").value.trim();
+    $("auth-error").textContent = "";
+    $("btn-unlock").disabled = true;
+    const ok = await verifyPassword(pwd);
+    $("btn-unlock").disabled = false;
+    if (ok) {
+      authPassword = pwd;
+      localStorage.setItem("settlers_pass", pwd);
+      $("input-password").value = "";
+      showScreen("join-screen");
+    } else {
+      $("auth-error").textContent = "Incorrect password. Ask the host for the access code.";
+      playSound("alert");
+    }
+  };
+
+  $("btn-lock").onclick = () => {
+    intentionalClose = true;
+    if (ws) ws.close();
+    authPassword = "";
+    localStorage.removeItem("settlers_pass");
+    showScreen("auth-screen");
+  };
+
+  // Auto-verify saved password on load
+  if (authPassword) {
+    verifyPassword(authPassword).then((ok) => {
+      if (ok) showScreen("join-screen");
+      else {
+        authPassword = "";
+        localStorage.removeItem("settlers_pass");
+        showScreen("auth-screen");
+      }
+    });
+  }
+
   $("btn-random-room").onclick = () => { $("input-room").value = randomRoomCode(); };
   $("btn-join").onclick = () => connectToRoom($("input-name").value, $("input-room").value);
-  $("btn-copy-link").onclick = () => {
-    navigator.clipboard.writeText(location.href);
-    showToast("Invite link copied!");
-  };
+  $("btn-copy-link").onclick = copyInviteLink;
+  $("btn-lobby-leave").onclick = leaveCurrentRoom;
+  $("btn-game-menu").onclick = openGameMenuModal;
   $("btn-add-bot").onclick = () => send({ type: "ADD_BOT" });
-  $("btn-start-game").onclick = () => send({ type: "START_GAME" });
+  $("btn-start-game").onclick = () => { lobbySelectedHexId = null; send({ type: "START_GAME" }); };
+  $("btn-shuffle-board").onclick = () => { lobbySelectedHexId = null; send({ type: "SHUFFLE_BOARD" }); };
+  $("btn-mode-tiles").onclick = () => {
+    lobbySwapMode = "tiles";
+    lobbySelectedHexId = null;
+    renderLobbyBoard();
+  };
+  $("btn-mode-nums").onclick = () => {
+    lobbySwapMode = "numbers";
+    lobbySelectedHexId = null;
+    renderLobbyBoard();
+  };
 
-  $("d-btn-roll").onclick = () => send({ type: "ROLL_DICE" });
+  $("d-btn-roll").onclick = requestRollDice;
   $("d-btn-trade").onclick = () => openBottomSheet("trade");
   $("d-btn-end").onclick = () => { buildMode = null; send({ type: "END_TURN" }); };
   $("btn-costs-guide").onclick = openCostsGuideModal;
@@ -374,7 +795,8 @@ function renderLobby() {
           ${p.id === state.youId ? '<span class="tag">You</span>' : ""}
         </div>
         <div>
-          ${isHost && p.isBot ? `<button class="btn-secondary" data-remove="${p.id}">Remove</button>` : ""}
+          ${!p.isBot && !p.connected ? '<span class="offline-tag">Offline</span>' : ""}
+          ${isHost && (p.isBot || (p.id !== state.youId && !p.connected)) ? `<button class="btn-secondary" data-remove="${p.id}">Remove</button>` : ""}
         </div>
       `;
     } else {
@@ -383,7 +805,7 @@ function renderLobby() {
     list.appendChild(div);
   }
   list.querySelectorAll("[data-remove]").forEach((btn) => {
-    btn.onclick = () => send({ type: "REMOVE_BOT", botId: btn.dataset.remove });
+    btn.onclick = () => send({ type: "KICK_PLAYER", playerId: btn.dataset.remove });
   });
 
   $("btn-add-bot").disabled = state.players.length >= 4;
@@ -392,6 +814,113 @@ function renderLobby() {
     state.players.length < 2
       ? "Start Game (Need 1 more)"
       : `Start Game (${state.players.length} Players)`;
+
+  renderLobbyBoard();
+}
+
+function renderLobbyBoard() {
+  const svg = $("lobby-board-svg");
+  const board = state?.board;
+  if (!svg || !board) return;
+
+  const isHost = state.youId === state.hostId;
+  $("host-board-tools").classList.toggle("hidden", !isHost);
+  $("btn-mode-tiles").classList.toggle("active", lobbySwapMode === "tiles");
+  $("btn-mode-nums").classList.toggle("active", lobbySwapMode === "numbers");
+
+  if (!isHost) {
+    $("lobby-board-hint").textContent = "Host can shuffle or swap tiles before starting.";
+  } else if (lobbySelectedHexId !== null) {
+    $("lobby-board-hint").textContent = `Tap a 2nd hex to swap ${lobbySwapMode === "tiles" ? "tiles" : "numbers"} (or tap again to cancel).`;
+  } else {
+    $("lobby-board-hint").textContent = `Tap any 2 hexes to swap ${lobbySwapMode === "tiles" ? "their tiles" : "their numbers"}, or Shuffle.`;
+  }
+
+  const R = 60;
+  let html = HEX_PATTERNS_DEFS;
+  const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
+    `<pattern id="lphoto-${t}" patternUnits="objectBoundingBox" width="1" height="1">
+      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
+    </pattern>`
+  ).join("");
+  if (photoDefs) html += `<defs>${photoDefs}</defs>`;
+
+  // Ports
+  for (const p of board.ports) {
+    const v1 = board.vertices[p.v1];
+    const v2 = board.vertices[p.v2];
+    const label = p.type === "3:1" ? "3:1" : "2:1";
+    const sub = p.type === "3:1" ? "ANY" : p.type.slice(0, 3).toUpperCase();
+    html += `
+      <line x1="${p.x}" y1="${p.y}" x2="${v1.x}" y2="${v1.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
+      <line x1="${p.x}" y1="${p.y}" x2="${v2.x}" y2="${v2.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
+      <circle cx="${p.x}" cy="${p.y}" r="20" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+      <text x="${p.x}" y="${p.y - 1}" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="800">${label}</text>
+      <text x="${p.x}" y="${p.y + 10}" text-anchor="middle" fill="#cbd5e1" font-size="8" font-weight="700">${sub}</text>
+    `;
+  }
+
+  // 3D Extruded Hexes
+  for (const h of board.hexes) {
+    const pts = [];
+    const basePts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (Math.PI / 180) * (60 * k + 30);
+      pts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a)).toFixed(1)}`);
+      basePts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a) + 7).toFixed(1)}`);
+    }
+    const isSel = h.id === lobbySelectedHexId;
+    const isDisabledNum = lobbySwapMode === "numbers" && h.terrain === "desert";
+    const cls = [
+      isHost && !isDisabledNum ? "hex-clickable" : "",
+      isSel ? "hex-swap-selected" : "",
+    ].filter(Boolean).join(" ");
+    const dataAttr = isHost && !isDisabledNum ? `data-lhex="${h.id}"` : "";
+    const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
+
+    html += `<g class="${cls}" ${dataAttr} filter="url(#hex-3d-shadow)">
+      <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
+      <polygon points="${pts.join(" ")}" fill="url(#lphoto-${h.terrain})" stroke="${isSel ? "#fde047" : "#f8fafc"}" stroke-width="${isSel ? "5" : "2.5"}" />
+      <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.75)" />
+      <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
+    `;
+    if (h.number) {
+      const dots = 6 - Math.abs(7 - h.number);
+      html += `
+        <circle cx="${h.x}" cy="${h.y + 4}" r="19" fill="#fef3c7" stroke="#78350f" stroke-width="2" />
+        <text x="${h.x}" y="${h.y + 8}" text-anchor="middle" fill="${numColor}" font-size="16" font-weight="900">${h.number}</text>
+        <text x="${h.x}" y="${h.y + 18}" text-anchor="middle" fill="${numColor}" font-size="7.5" letter-spacing="0.6">${"•".repeat(dots)}</text>
+      `;
+    }
+    html += `</g>`;
+  }
+
+  svg.innerHTML = html;
+
+  if (isHost) {
+    svg.querySelectorAll("[data-lhex]").forEach((el) => {
+      el.onclick = () => {
+        const id = Number(el.dataset.lhex);
+        if (lobbySelectedHexId === null) {
+          lobbySelectedHexId = id;
+          playSound("build");
+          renderLobbyBoard();
+        } else if (lobbySelectedHexId === id) {
+          lobbySelectedHexId = null;
+          renderLobbyBoard();
+        } else {
+          const first = lobbySelectedHexId;
+          lobbySelectedHexId = null;
+          playSound("gain");
+          send({
+            type: lobbySwapMode === "tiles" ? "SWAP_TILES" : "SWAP_NUMBERS",
+            hexIdA: first,
+            hexIdB: id,
+          });
+        }
+      };
+    });
+  }
 }
 
 function renderGame() {
@@ -419,10 +948,8 @@ function renderGame() {
   };
   $("phase-banner").textContent = phaseNames[state.phase] || state.phase;
 
-  // Dice
-  $("dice-display").innerHTML = state.dice
-    ? `<div class="die">${state.dice[0]}</div><div class="die">${state.dice[1]}</div>`
-    : "";
+  // On-Board Animated Dice Tray
+  renderBoardDiceTray(isMyTurn);
 
   // Players (Desktop + Mobile Strip)
   const pp = $("players-panel");
@@ -436,9 +963,11 @@ function renderGame() {
 
     const card = document.createElement("div");
     card.className = `player-card ${isAct ? "active-turn" : ""}`;
+    const isOfflineHuman = !p.isBot && !p.connected;
+    const canTakeover = isOfflineHuman && state.youId === state.hostId;
     card.innerHTML = `
       <div class="player-head">
-        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""} ${lr}${la}</span>
+        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""} ${lr}${la}${isOfflineHuman ? '<span class="offline-tag">Offline</span>' : ""}</span>
         <strong>${p.vpVisible} VP</strong>
       </div>
       <div class="player-stats">
@@ -446,7 +975,12 @@ function renderGame() {
         <span>📜 ${p.devCardCount}</span>
         <span>⚔️ ${p.knightsPlayed}</span>
       </div>
+      ${canTakeover ? `<button class="takeover-btn" data-takeover="${p.id}">🤖 Replace with AI Bot</button>` : ""}
     `;
+    const tkBtn = card.querySelector("[data-takeover]");
+    if (tkBtn) {
+      tkBtn.onclick = () => send({ type: "REPLACE_WITH_BOT", targetPlayerId: tkBtn.dataset.takeover });
+    }
     pp.appendChild(card);
 
     const chip = document.createElement("div");
@@ -457,7 +991,16 @@ function renderGame() {
       <span class="vp-num">${p.vpVisible}VP</span>
       <span style="color:var(--muted)">🃏${p.resourceCount}</span>
       ${lr}${la}
+      ${isOfflineHuman ? '<span class="offline-tag">Off</span>' : ""}
+      ${canTakeover ? `<button class="m-takeover-btn" data-mtk="${p.id}">🤖 Bot</button>` : ""}
     `;
+    const mtkBtn = chip.querySelector("[data-mtk]");
+    if (mtkBtn) {
+      mtkBtn.onclick = (e) => {
+        e.stopPropagation();
+        send({ type: "REPLACE_WITH_BOT", targetPlayerId: mtkBtn.dataset.mtk });
+      };
+    }
     mp.appendChild(chip);
   }
 
@@ -480,10 +1023,21 @@ function renderGame() {
   if (openSheet === "chat") lastSeenChatCount = chatCount;
   $("dot-chat").classList.toggle("hidden", chatCount <= lastSeenChatCount);
 
-  // Resource Cards Hand (Desktop + Mobile)
+  // Detect resource gains for card bounce animation + sound
+  gainedResources.clear();
+  if (prevMyResources) {
+    RESOURCES.forEach((r) => {
+      if ((me.resources[r] || 0) > (prevMyResources[r] || 0)) gainedResources.add(r);
+    });
+    if (gainedResources.size > 0) playSound("gain");
+  }
+  prevMyResources = { ...me.resources };
+
+  // Resource Cards Hand (Desktop + Mobile) with Animated Game-Icon Frames
   const handHtml = RESOURCES.map((r) => {
     const cnt = me.resources[r];
-    return `<div class="res-card bg-${r} ${cnt === 0 ? "zero" : ""}" data-quick-trade="${r}" title="Tap to trade ${RES_LABELS[r]}">
+    const gainedCls = gainedResources.has(r) ? "gained" : "";
+    return `<div class="res-card bg-${r} ${cnt === 0 ? "zero" : ""} ${gainedCls}" data-quick-trade="${r}" title="Tap to trade ${RES_LABELS[r]}">
       <div class="rc-badge">${cnt}</div>
       <div class="rc-art">${renderResArt(r)}</div>
       <div class="rc-name">${RES_LABELS[r]}</div>
@@ -522,7 +1076,7 @@ function renderGame() {
     mPrim.disabled = false;
     mPrim.className = "btn-primary m-primary-btn";
     mPrim.textContent = "🎲 Roll";
-    mPrim.onclick = () => send({ type: "ROLL_DICE" });
+    mPrim.onclick = requestRollDice;
   } else if (inMain) {
     mPrim.disabled = false;
     mPrim.className = "btn-danger m-primary-btn";
@@ -551,7 +1105,7 @@ function renderGame() {
   renderFloatingTrade();
 
   // Refresh open bottom sheet if any
-  if (openSheet) renderSheetContent();
+  if (openSheet) renderSheetContent(false);
 
   // Modals (Discard / Steal / Game Over)
   if (state.phase === "DISCARD" && state.pendingDiscards.includes(state.youId)) {
@@ -568,7 +1122,7 @@ function renderGame() {
     closeModal();
   }
 
-  if (state.phase === "GAME_OVER") openGameOverModal();
+  if (state.phase === "GAME_OVER" && !gameOverDismissed) openGameOverModal();
 
   renderBoard(isMyTurn);
 }
@@ -590,13 +1144,17 @@ function renderSpecialCardsHtml() {
   return `
     <div class="special-card ${lrHolder ? "claimed" : ""}">
       <div class="sc-icon">🛤️</div>
-      <div class="sc-title">Longest Road (+2 VP)</div>
-      <div class="sc-holder">${lrHolder ? `${escapeHtml(lrHolder.name)} (${state.longestRoadLength})` : "Need 5+ roads"}</div>
+      <div style="min-width:0">
+        <div class="sc-title">Longest Road +2</div>
+        <div class="sc-holder">${lrHolder ? `${escapeHtml(lrHolder.name)} (${state.longestRoadLength})` : "5+ roads"}</div>
+      </div>
     </div>
     <div class="special-card ${laHolder ? "claimed" : ""}">
       <div class="sc-icon">⚔️</div>
-      <div class="sc-title">Largest Army (+2 VP)</div>
-      <div class="sc-holder">${laHolder ? `${escapeHtml(laHolder.name)} (${state.largestArmyCount})` : "Need 3+ knights"}</div>
+      <div style="min-width:0">
+        <div class="sc-title">Largest Army +2</div>
+        <div class="sc-holder">${laHolder ? `${escapeHtml(laHolder.name)} (${state.largestArmyCount})` : "3+ knights"}</div>
+      </div>
     </div>
   `;
 }
@@ -730,38 +1288,52 @@ function resetTradeDraft() {
 
 function openBottomSheet(name) {
   openSheet = name;
+  lastSheetRenderKey = "";
   if (name === "chat") lastSeenChatCount = (state.chat || []).length;
   $("sheet-backdrop").classList.remove("hidden");
   $("bottom-sheet").classList.remove("hidden");
   document.querySelectorAll("[data-sheet]").forEach((b) => b.classList.toggle("active", b.dataset.sheet === name));
-  renderSheetContent();
+  renderSheetContent(true);
 }
 
 function closeBottomSheet() {
   openSheet = null;
+  lastSheetRenderKey = "";
   $("sheet-backdrop").classList.add("hidden");
   $("bottom-sheet").classList.add("hidden");
   document.querySelectorAll("[data-sheet]").forEach((b) => b.classList.remove("active"));
 }
 
-function renderSheetContent() {
+function renderSheetContent(force = false) {
   const me = getMe();
   const active = getActive();
   const isMyTurn = active && active.id === state.youId;
   const inMain = isMyTurn && state.phase === "MAIN";
   const body = $("sheet-body");
+  const prevScroll = body.scrollTop;
 
   if (openSheet === "build") {
+    const key = JSON.stringify(["build", me.resources, inMain, buildMode, state.devDeckCount]);
+    if (!force && key === lastSheetRenderKey) return;
+    lastSheetRenderKey = key;
     $("sheet-title").textContent = "🏗️ Build & Costs";
     body.innerHTML = `
       <div class="build-recipe-grid">${renderBuildRecipesHtml(me, inMain)}</div>
       ${!inMain ? `<p class="subtitle" style="margin-top:10px;margin-bottom:0">You can build during your main turn after rolling the dice.</p>` : ""}
     `;
     bindBuildButtons(body);
+    body.scrollTop = prevScroll;
   } else if (openSheet === "trade") {
+    const key = JSON.stringify(["trade", me.resources, inMain, state.activeTrade, tradeGive, tradeWant]);
+    if (!force && key === lastSheetRenderKey) return;
+    lastSheetRenderKey = key;
     $("sheet-title").textContent = "🤝 Tap-to-Trade (Bank & Players)";
     renderTapTradeSheet(body, me, inMain);
+    body.scrollTop = prevScroll;
   } else if (openSheet === "cards") {
+    const key = JSON.stringify(["cards", me.devCards, isMyTurn, state.phase, state.turnNumber, state.longestRoadPlayerId, state.largestArmyPlayerId, state.devDeckCount]);
+    if (!force && key === lastSheetRenderKey) return;
+    lastSheetRenderKey = key;
     $("sheet-title").textContent = "🃏 Cards & Special Awards";
     body.innerHTML = `
       <div class="section-title" style="margin-bottom:6px">Special Award Cards</div>
@@ -770,23 +1342,51 @@ function renderSheetContent() {
       <div class="dev-cards-grid">${renderDevCardsHtml(me, isMyTurn)}</div>
     `;
     bindDevCardButtons(body);
+    body.scrollTop = prevScroll;
   } else if (openSheet === "chat") {
     $("sheet-title").textContent = "💬 Room Chat & Game Log";
+    const existingList = $("sheet-chat-list");
+    const existingLog = $("sheet-log-list");
+    if (!force && existingList && existingLog) {
+      // Update messages & log in-place so typing in #sheet-chat-input is NEVER wiped!
+      existingList.innerHTML = renderChatHtml();
+      existingList.scrollTop = existingList.scrollHeight;
+      existingLog.innerHTML = state.log.slice(-25).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("");
+      existingLog.scrollTop = existingLog.scrollHeight;
+      return;
+    }
     body.innerHTML = `
-      <div class="chat-pane" style="height:44dvh;margin-bottom:10px">
-        <div id="sheet-chat-list" class="chat-list">${renderChatHtml()}</div>
-        <div id="sheet-quick-chat" class="quick-chat-bar"></div>
-        <form id="sheet-chat-form" class="chat-form">
-          <input id="sheet-chat-input" type="text" maxlength="200" placeholder="Chat or negotiate a trade..." autocomplete="off" />
-          <button type="submit" class="btn-primary">Send</button>
-        </form>
+      <div class="sheet-chat-wrap">
+        <div class="tab-bar" style="margin-bottom:8px;flex-shrink:0">
+          <button type="button" class="tab-btn ${mobileChatSubTab === "chat" ? "active" : ""}" data-ms-tab="chat">💬 Quick Chat</button>
+          <button type="button" class="tab-btn ${mobileChatSubTab === "log" ? "active" : ""}" data-ms-tab="log">📜 Game Log</button>
+        </div>
+        <div id="sheet-chat-panel" class="chat-pane ${mobileChatSubTab !== "chat" ? "hidden" : ""}">
+          <div id="sheet-chat-list" class="chat-list">${renderChatHtml()}</div>
+          <div id="sheet-quick-chat" class="quick-chat-bar"></div>
+          <form id="sheet-chat-form" class="chat-form">
+            <input id="sheet-chat-input" type="text" maxlength="200" placeholder="Optional message..." autocomplete="off" />
+            <button type="submit" class="btn-primary">Send</button>
+          </form>
+        </div>
+        <div id="sheet-log-list" class="game-log ${mobileChatSubTab !== "log" ? "hidden" : ""}">
+          ${state.log.slice(-25).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("")}
+        </div>
       </div>
-      <div class="section-title" style="margin-bottom:5px">Recent Game Log</div>
-      <div class="game-log" style="max-height:110px">${state.log.slice(-12).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("")}</div>
     `;
     const scl = $("sheet-chat-list");
     scl.scrollTop = scl.scrollHeight;
+    const sll = $("sheet-log-list");
+    sll.scrollTop = sll.scrollHeight;
     renderQuickChatBar($("sheet-quick-chat"));
+    body.querySelectorAll("[data-ms-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        mobileChatSubTab = btn.dataset.msTab;
+        body.querySelectorAll("[data-ms-tab]").forEach((b) => b.classList.toggle("active", b.dataset.msTab === mobileChatSubTab));
+        $("sheet-chat-panel").classList.toggle("hidden", mobileChatSubTab !== "chat");
+        $("sheet-log-list").classList.toggle("hidden", mobileChatSubTab !== "log");
+      };
+    });
     $("sheet-chat-form").onsubmit = (e) => {
       e.preventDefault();
       const inp = $("sheet-chat-input");
@@ -826,7 +1426,7 @@ function renderTapTradeSheet(body, me, inMain) {
         const left = me.resources[r] - tradeGive[r];
         return `<button class="tap-res-btn bg-${r}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
           <span class="tap-count">${left}</span>
-          ${renderResArt(r)}
+          <span class="game-icon-wrap">${renderResArt(r)}</span>
           <span>${RES_LABELS[r]}</span>
         </button>`;
       }).join("");
@@ -834,7 +1434,7 @@ function renderTapTradeSheet(body, me, inMain) {
   // 3. Tap-to-Select "You Want"
   const wantButtonsHtml = RESOURCES.map((r) =>
     `<button class="tap-res-btn bg-${r}" data-add-want="${r}">
-      ${renderResArt(r)}
+      <span class="game-icon-wrap">${renderResArt(r)}</span>
       <span>${RES_LABELS[r]}</span>
     </button>`
   ).join("");
@@ -886,19 +1486,19 @@ function renderTapTradeSheet(body, me, inMain) {
     b.onclick = () => send({ type: "BANK_TRADE", give: b.dataset.qbGive, receive: b.dataset.qbRec });
   });
   body.querySelectorAll("[data-add-give]").forEach((b) => {
-    b.onclick = () => { tradeGive[b.dataset.addGive] += 1; renderSheetContent(); };
+    b.onclick = () => { tradeGive[b.dataset.addGive] += 1; renderSheetContent(true); };
   });
   body.querySelectorAll("[data-add-want]").forEach((b) => {
-    b.onclick = () => { tradeWant[b.dataset.addWant] += 1; renderSheetContent(); };
+    b.onclick = () => { tradeWant[b.dataset.addWant] += 1; renderSheetContent(true); };
   });
   body.querySelectorAll("[data-rem-give]").forEach((b) => {
-    b.onclick = () => { tradeGive[b.dataset.remGive] = Math.max(0, tradeGive[b.dataset.remGive] - 1); renderSheetContent(); };
+    b.onclick = () => { tradeGive[b.dataset.remGive] = Math.max(0, tradeGive[b.dataset.remGive] - 1); renderSheetContent(true); };
   });
   body.querySelectorAll("[data-rem-want]").forEach((b) => {
-    b.onclick = () => { tradeWant[b.dataset.remWant] = Math.max(0, tradeWant[b.dataset.remWant] - 1); renderSheetContent(); };
+    b.onclick = () => { tradeWant[b.dataset.remWant] = Math.max(0, tradeWant[b.dataset.remWant] - 1); renderSheetContent(true); };
   });
 
-  $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(); };
+  $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(true); };
   if ($("tr-bank")) {
     $("tr-bank").onclick = () => {
       send({ type: "BANK_TRADE", give: giveTypes[0], receive: wantTypes[0] });
@@ -943,8 +1543,11 @@ function renderBoard(isMyTurn) {
     `;
   }
 
-  // 2. Illustrated Hexes
+  // 2. Illustrated Hexes (+ Production Glow)
   const canMoveRobber = isMyTurn && state.phase === "MOVE_ROBBER";
+  const prod = state.lastProduction;
+  const isFreshProd = prod && prod.id !== lastProdAnimId;
+  const prodHexSet = new Set(prod?.hexIds || []);
   for (const h of board.hexes) {
     const pts = [];
     for (let k = 0; k < 6; k++) {
@@ -952,10 +1555,20 @@ function renderBoard(isMyTurn) {
       pts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a)).toFixed(1)}`);
     }
     const isRobber = h.id === board.robberHexId;
-    const clickable = canMoveRobber && !isRobber ? `class="hex-clickable" data-hex="${h.id}"` : "";
+    const classes = [];
+    if (canMoveRobber && !isRobber) classes.push("hex-clickable");
+    if (prodHexSet.has(h.id)) classes.push("hex-producing");
+    const clsAttr = classes.length ? `class="${classes.join(" ")}"` : "";
+    const dataAttr = canMoveRobber && !isRobber ? `data-hex="${h.id}"` : "";
     const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
 
-    html += `<g ${clickable}>
+    const basePts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (Math.PI / 180) * (60 * k + 30);
+      basePts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a) + 7).toFixed(1)}`);
+    }
+    html += `<g ${clsAttr} ${dataAttr} filter="url(#hex-3d-shadow)">
+      <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
       <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "photo-" : "grad-"}${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
       ${CUSTOM_PHOTOS[h.terrain] ? "" : hexIllustration(h.terrain, h.x, h.y)}
       <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.72)" />
@@ -964,9 +1577,9 @@ function renderBoard(isMyTurn) {
     if (h.number) {
       const dots = 6 - Math.abs(7 - h.number);
       html += `
-        <circle cx="${h.x}" cy="${h.y + 3}" r="17" fill="#fef3c7" stroke="#78350f" stroke-width="1.8" />
-        <text x="${h.x}" y="${h.y + 6}" text-anchor="middle" fill="${numColor}" font-size="14" font-weight="900">${h.number}</text>
-        <text x="${h.x}" y="${h.y + 15}" text-anchor="middle" fill="${numColor}" font-size="7" letter-spacing="0.5">${"•".repeat(dots)}</text>
+        <circle cx="${h.x}" cy="${h.y + 4}" r="19" fill="#fef3c7" stroke="#78350f" stroke-width="2" />
+        <text x="${h.x}" y="${h.y + 8}" text-anchor="middle" fill="${numColor}" font-size="16" font-weight="900">${h.number}</text>
+        <text x="${h.x}" y="${h.y + 18}" text-anchor="middle" fill="${numColor}" font-size="7.5" letter-spacing="0.6">${"•".repeat(dots)}</text>
       `;
     }
     if (isRobber) {
@@ -1018,13 +1631,13 @@ function renderBoard(isMyTurn) {
     const owner = state.players.find((p) => p.id === v.building.playerId);
     const initials = getPlayerInitials(owner.name);
     if (v.building.type === "settlement") {
-      html += `<g>
+      html += `<g filter="url(#piece-3d-shadow)">
         <title>${escapeHtml(owner.name)}'s Settlement</title>
         <polygon points="${v.x},${v.y - 14} ${v.x + 13},${v.y - 2} ${v.x + 13},${v.y + 12} ${v.x - 13},${v.y + 12} ${v.x - 13},${v.y - 2}" fill="${owner.color}" stroke="#ffffff" stroke-width="2" />
         <text x="${v.x}" y="${v.y + 7}" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="900" style="text-shadow:0 1px 2px #000">${initials}</text>
       </g>`;
     } else {
-      html += `<g>
+      html += `<g filter="url(#piece-3d-shadow)">
         <title>${escapeHtml(owner.name)}'s City (2x yield)</title>
         <rect x="${v.x - 15}" y="${v.y - 14}" width="30" height="28" rx="6" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
         <text x="${v.x}" y="${v.y - 2}" text-anchor="middle" fill="#fde047" font-size="8" font-weight="900">CITY</text>
@@ -1056,19 +1669,41 @@ function renderBoard(isMyTurn) {
     }
   }
 
+  // 7. Floating +1/+2 Production Popups on newly hit hexes
+  if (isFreshProd && prod.popups?.length) {
+    lastProdAnimId = prod.id;
+    const byHex = new Map();
+    for (const p of prod.popups) {
+      if (!byHex.has(p.hexId)) byHex.set(p.hexId, []);
+      byHex.get(p.hexId).push(p);
+    }
+    for (const [hexId, list] of byHex.entries()) {
+      const h = board.hexes[hexId];
+      if (!h) continue;
+      list.forEach((item, idx) => {
+        const ox = h.x + (idx - (list.length - 1) / 2) * 28;
+        const oy = h.y - 10;
+        html += `<g class="prod-popup">
+          <rect x="${ox - 16}" y="${oy - 12}" width="32" height="20" rx="10" fill="${item.color}" stroke="#fde047" stroke-width="2" />
+          <text x="${ox}" y="${oy + 2}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="900">+${item.amount}</text>
+        </g>`;
+      });
+    }
+  }
+
   svg.innerHTML = html;
 
   svg.querySelectorAll("[data-hex]").forEach((el) => {
     el.onclick = () => send({ type: "MOVE_ROBBER", hexId: Number(el.dataset.hex) });
   });
   svg.querySelectorAll("[data-vertex]").forEach((el) => {
-    el.onclick = () => { buildMode = null; send({ type: "PLACE_SETTLEMENT", vertexId: Number(el.dataset.vertex) }); };
+    el.onclick = () => { buildMode = null; playSound("build"); send({ type: "PLACE_SETTLEMENT", vertexId: Number(el.dataset.vertex) }); };
   });
   svg.querySelectorAll("[data-edge]").forEach((el) => {
-    el.onclick = () => { buildMode = null; send({ type: "PLACE_ROAD", edgeId: Number(el.dataset.edge) }); };
+    el.onclick = () => { buildMode = null; playSound("build"); send({ type: "PLACE_ROAD", edgeId: Number(el.dataset.edge) }); };
   });
   svg.querySelectorAll("[data-city]").forEach((el) => {
-    el.onclick = () => { buildMode = null; send({ type: "UPGRADE_CITY", vertexId: Number(el.dataset.city) }); };
+    el.onclick = () => { buildMode = null; playSound("build"); send({ type: "UPGRADE_CITY", vertexId: Number(el.dataset.city) }); };
   });
 
   const hint = $("board-hint");
@@ -1231,7 +1866,7 @@ function openGameOverModal() {
   `);
   if ($("go-lobby")) $("go-lobby").onclick = () => { closeModal(); send({ type: "BACK_TO_LOBBY" }); };
   if ($("go-again")) $("go-again").onclick = () => { closeModal(); send({ type: "START_GAME" }); };
-  if ($("go-close")) $("go-close").onclick = closeModal;
+  if ($("go-close")) $("go-close").onclick = () => { gameOverDismissed = true; closeModal(); };
 }
 
 function escapeHtml(s) {

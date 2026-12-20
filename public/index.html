@@ -3,19 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Settlers Online — Catan</title>
+  <title>Settlers Online</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- JOIN SCREEN -->
-  <div id="join-screen" class="screen active">
+  <!-- PRIVATE ACCESS PASSWORD GATE -->
+  <div id="auth-screen" class="screen active">
     <div class="join-card">
       <div class="logo-row">
-        <span class="logo-emblem">🏝️</span>
+        <span class="logo-emblem">🔒</span>
         <div>
           <h1>Settlers Online</h1>
-          <p class="subtitle" style="margin:0">2–4 Player Catan • Friends & AI Bots</p>
+          <p class="subtitle" style="margin:0">Private Game Server • Password Required</p>
         </div>
+      </div>
+
+      <form id="auth-form">
+        <label>Access Password
+          <input id="input-password" type="password" autocomplete="current-password" placeholder="Enter game password..." required />
+        </label>
+        <button id="btn-unlock" type="submit" class="btn-primary full-width">Unlock Game</button>
+      </form>
+      <div id="auth-error" class="error-msg"></div>
+    </div>
+  </div>
+
+  <!-- JOIN SCREEN -->
+  <div id="join-screen" class="screen">
+    <div class="join-card">
+      <div class="logo-row" style="justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="logo-emblem">🏝️</span>
+          <div>
+            <h1>Settlers Online</h1>
+            <p class="subtitle" style="margin:0">2–4 Players • Friends & AI Bots</p>
+          </div>
+        </div>
+        <button id="btn-lock" class="btn-secondary" style="padding:6px 10px;font-size:0.75rem" title="Lock & sign out">🔒 Lock</button>
       </div>
 
       <label>Your Name
@@ -34,24 +58,45 @@
     </div>
   </div>
 
-  <!-- LOBBY SCREEN -->
+  <!-- LOBBY SCREEN (WITH LIVE 3D BOARD PREVIEW & HOST TILE EDITOR) -->
   <div id="lobby-screen" class="screen">
-    <div class="lobby-card">
-      <div class="lobby-header">
-        <div>
-          <h2>Room <span id="lobby-code" class="code-badge"></span></h2>
-          <p class="subtitle">Play with 2, 3, or 4 players. Invite friends or add AI bots as needed.</p>
+    <div class="lobby-layout">
+      <div class="lobby-card">
+        <div class="lobby-header">
+          <div>
+            <h2>Room <span id="lobby-code" class="code-badge"></span></h2>
+            <p class="subtitle">Play with 2, 3, or 4 players. Invite friends or add AI bots as needed.</p>
+          </div>
+          <div style="display:flex;gap:6px"><button id="btn-copy-link" class="btn-secondary">Copy Link</button><button id="btn-lobby-leave" class="btn-secondary" title="Leave Room">Leave</button></div>
         </div>
-        <button id="btn-copy-link" class="btn-secondary">Copy Link</button>
+
+        <div id="lobby-seats" class="seat-list"></div>
+
+        <div id="host-controls" class="host-controls">
+          <button id="btn-add-bot" class="btn-secondary">+ Add AI Bot</button>
+          <button id="btn-start-game" class="btn-primary">Start Game</button>
+        </div>
+        <div id="guest-wait-msg" class="subtitle hidden">Waiting for host to configure the board and start...</div>
       </div>
 
-      <div id="lobby-seats" class="seat-list"></div>
-
-      <div id="host-controls" class="host-controls">
-        <button id="btn-add-bot" class="btn-secondary">+ Add AI Bot</button>
-        <button id="btn-start-game" class="btn-primary">Start Game</button>
+      <div class="lobby-board-card">
+        <div class="lobby-board-head">
+          <div>
+            <h3>🗺️ Board Preview</h3>
+            <p id="lobby-board-hint" class="subtitle" style="margin:2px 0 0;font-size:0.78rem">Balanced layout ready.</p>
+          </div>
+          <div id="host-board-tools" class="host-board-tools hidden">
+            <button id="btn-shuffle-board" class="btn-secondary" type="button">🔀 Shuffle</button>
+            <div class="swap-mode-toggle">
+              <button id="btn-mode-tiles" class="qc-mode-btn active" type="button">Swap Tiles</button>
+              <button id="btn-mode-nums" class="qc-mode-btn" type="button">Swap Numbers</button>
+            </div>
+          </div>
+        </div>
+        <div class="lobby-board-stage">
+          <svg id="lobby-board-svg" viewBox="-370 -350 740 700" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
       </div>
-      <div id="guest-wait-msg" class="subtitle hidden">Waiting for host to start...</div>
     </div>
   </div>
 
@@ -64,8 +109,10 @@
         <span id="phase-banner" class="phase-banner"></span>
       </div>
       <div class="topbar-right">
-        <div id="dice-display" class="dice-display"></div>
-        <button id="btn-costs-guide" class="btn-icon-pill" title="Building Costs & Special Cards">📖 Guide</button>
+        <span id="conn-pill" class="conn-pill hidden">Reconnecting...</span>
+        <button id="btn-sound" class="btn-icon-pill" title="Toggle Sound Effects">🔊</button>
+        <button id="btn-costs-guide" class="btn-icon-pill" title="Building Costs & Special Cards">📖</button>
+        <button id="btn-game-menu" class="btn-icon-pill" title="Game Menu (Leave / Lobby / Bots)">⚙️</button>
       </div>
     </header>
 
@@ -74,12 +121,12 @@
 
     <!-- MAIN WORKSPACE -->
     <main class="game-layout">
-      <!-- DESKTOP LEFT: PLAYERS, SPECIAL CARDS, 1-TAP ICON CHAT / LOG -->
+      <!-- DESKTOP LEFT: COMPACT PLAYERS, SPECIAL CARDS, SPACIOUS CHAT/LOG -->
       <aside class="sidebar left-sidebar">
-        <div class="section-title">Players (10 VP to Win)</div>
+        <div class="section-title">Players (10 VP)</div>
         <div id="players-panel" class="players-panel"></div>
 
-        <div class="section-title">Special Award Cards</div>
+        <div class="section-title">Special Awards</div>
         <div id="desktop-special-cards" class="special-cards-row"></div>
 
         <div class="tab-bar">
@@ -97,15 +144,16 @@
         <div id="desktop-log-pane" class="game-log hidden"></div>
       </aside>
 
-      <!-- CENTER: INTERACTIVE BOARD -->
+      <!-- CENTER: INTERACTIVE BOARD + ANIMATED DICE TRAY -->
       <section class="board-stage">
         <div id="board-legend" class="board-legend"></div>
         <svg id="board-svg" viewBox="-370 -350 740 700" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="board-dice-tray" class="board-dice-tray"></div>
         <div id="board-hint" class="board-hint hidden"></div>
         <div id="floating-trade-banner" class="floating-trade hidden"></div>
       </section>
 
-      <!-- DESKTOP RIGHT: VISUAL HAND, BUILD RECIPES, DEV CARDS -->
+      <!-- DESKTOP RIGHT: ANIMATED GAME-ICON HAND, BUILD RECIPES, DEV CARDS -->
       <aside class="sidebar right-sidebar">
         <div class="section-title">Your Resource Cards <span id="deck-badge-desktop" class="mini-pill">Deck: 25</span></div>
         <div id="desktop-resources" class="card-hand"></div>

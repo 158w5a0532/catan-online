@@ -109,7 +109,8 @@ export function chooseBotAction(state) {
           bestHex = h;
         }
       }
-      return { type: "MOVE_ROBBER", hexId: bestHex ? bestHex.id : 0 };
+      const fallbackHex = state.board.hexes.find((h) => h.id !== state.board.robberHexId);
+      return { type: "MOVE_ROBBER", hexId: bestHex ? bestHex.id : (fallbackHex ? fallbackHex.id : 0) };
     }
 
     case "STEAL": {
@@ -152,7 +153,7 @@ export function chooseBotAction(state) {
         const playable = bot.devCards.find((c) => c.type !== "vp" && c.boughtTurn < state.turnNumber);
         if (playable) {
           if (playable.type === "knight") return { type: "PLAY_DEV_CARD", cardType: "knight" };
-          if (playable.type === "road_building" && bot.roadsBuilt < LIMITS.roads) {
+          if (playable.type === "road_building" && bot.roadsBuilt < LIMITS.roads && state.board.edges.some((e) => isEdgeAvailableForRoad(state, e.id, bot.id))) {
             return { type: "PLAY_DEV_CARD", cardType: "road_building" };
           }
           if (playable.type === "year_of_plenty") {
