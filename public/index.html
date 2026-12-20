@@ -57,7 +57,6 @@
 
   <!-- GAME SCREEN -->
   <div id="game-screen" class="screen">
-    <!-- TOP HEADER -->
     <header class="topbar">
       <div class="topbar-left">
         <span class="brand">Settlers</span>
@@ -75,7 +74,7 @@
 
     <!-- MAIN WORKSPACE -->
     <main class="game-layout">
-      <!-- DESKTOP LEFT: PLAYERS, SPECIAL CARDS, CHAT/LOG -->
+      <!-- DESKTOP LEFT: PLAYERS, SPECIAL CARDS, 1-TAP ICON CHAT / LOG -->
       <aside class="sidebar left-sidebar">
         <div class="section-title">Players (10 VP to Win)</div>
         <div id="players-panel" class="players-panel"></div>
@@ -84,24 +83,25 @@
         <div id="desktop-special-cards" class="special-cards-row"></div>
 
         <div class="tab-bar">
-          <button class="tab-btn active" data-left-tab="chat">💬 Chat</button>
+          <button class="tab-btn active" data-left-tab="chat">💬 Quick Chat</button>
           <button class="tab-btn" data-left-tab="log">📜 Log</button>
         </div>
         <div id="desktop-chat-pane" class="chat-pane">
           <div id="desktop-chat-list" class="chat-list"></div>
+          <div id="desktop-quick-chat" class="quick-chat-bar"></div>
           <form id="desktop-chat-form" class="chat-form">
-            <input id="desktop-chat-input" type="text" maxlength="200" placeholder="Message players..." autocomplete="off" />
+            <input id="desktop-chat-input" type="text" maxlength="200" placeholder="Optional message..." autocomplete="off" />
             <button type="submit" class="btn-primary">Send</button>
           </form>
         </div>
         <div id="desktop-log-pane" class="game-log hidden"></div>
       </aside>
 
-      <!-- CENTER: INTERACTIVE ILLUSTRATED BOARD -->
+      <!-- CENTER: INTERACTIVE BOARD -->
       <section class="board-stage">
-        <svg id="board-svg" viewBox="-355 -335 710 670" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="board-legend" class="board-legend"></div>
+        <svg id="board-svg" viewBox="-370 -350 740 700" xmlns="http://www.w3.org/2000/svg"></svg>
         <div id="board-hint" class="board-hint hidden"></div>
-        <!-- FLOATING ACTIVE TRADE OFFER BANNER (VISIBLE OVER BOARD) -->
         <div id="floating-trade-banner" class="floating-trade hidden"></div>
       </section>
 
@@ -147,7 +147,7 @@
     </div>
   </div>
 
-  <!-- SLIDE-UP BOTTOM SHEET (NEVER BLOCKS FULL SCREEN, WORKS ON MOBILE & DESKTOP FOR TRADE) -->
+  <!-- SLIDE-UP BOTTOM SHEET -->
   <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
   <div id="bottom-sheet" class="bottom-sheet hidden">
     <div class="sheet-header">
@@ -157,7 +157,7 @@
     <div id="sheet-body" class="sheet-body"></div>
   </div>
 
-  <!-- MODAL (FOR DISCARD, STEAL, GUIDE, GAME OVER) -->
+  <!-- MODAL -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div id="modal-box" class="modal-box"></div>
   </div>

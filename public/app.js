@@ -127,6 +127,73 @@ function hexIllustration(terrain, x, y) {
   </g>`;
 }
 
+
+// Bundled real-world photos in /images/{terrain}.jpg
+const CUSTOM_PHOTOS = {
+  wood: "/images/wood.jpg",
+  brick: "/images/brick.jpg",
+  sheep: "/images/sheep.jpg",
+  wheat: "/images/wheat.jpg",
+  ore: "/images/ore.jpg",
+  desert: "/images/desert.jpg",
+};
+
+let quickChatMode = "Need"; // "Need" | "Have"
+
+function getPlayerInitials(name) {
+  const clean = String(name || "P").replace(/^Bot\s+/i, "").trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function renderResArt(r) {
+  if (CUSTOM_PHOTOS[r]) {
+    return `<img src="${CUSTOM_PHOTOS[r]}" alt="${RES_LABELS[r]}" />`;
+  }
+  return RES_SVG[r];
+}
+
+function formatChatTextWithIcons(raw) {
+  let html = escapeHtml(raw);
+  // Replace [wood] or plain resource words with visual icon chips
+  RESOURCES.forEach((r) => {
+    const chip = `<span class="chat-inline-chip bg-${r}">${renderResArt(r)}${RES_LABELS[r]}</span>`;
+    const re = new RegExp(`\\[${r}\\]|\\b${r}\\b`, "gi");
+    html = html.replace(re, chip);
+  });
+  return html;
+}
+
+function renderQuickChatBar(container) {
+  if (!container) return;
+  container.innerHTML = `
+    <div class="qc-row">
+      <button type="button" class="qc-mode-btn ${quickChatMode === "Need" ? "active" : ""}" data-qcm="Need">Need</button>
+      <button type="button" class="qc-mode-btn ${quickChatMode === "Have" ? "active" : ""}" data-qcm="Have">Have</button>
+      ${RESOURCES.map((r) => `<button type="button" class="qc-res-btn bg-${r}" data-qcr="${r}" title="${quickChatMode} ${RES_LABELS[r]}">${renderResArt(r)}</button>`).join("")}
+    </div>
+    <div class="qc-row">
+      <button type="button" class="qc-react-btn" data-qct="🤝 Want to trade?">🤝 Trade?</button>
+      <button type="button" class="qc-react-btn" data-qct="👍 Deal!">👍 Deal!</button>
+      <button type="button" class="qc-react-btn" data-qct="👎 No thanks">👎 No</button>
+      <button type="button" class="qc-react-btn" data-qct="🔥 Nice roll!">🔥 Nice!</button>
+    </div>
+  `;
+  container.querySelectorAll("[data-qcm]").forEach((b) => {
+    b.onclick = () => {
+      quickChatMode = b.dataset.qcm;
+      renderQuickChatBar(container);
+    };
+  });
+  container.querySelectorAll("[data-qcr]").forEach((b) => {
+    b.onclick = () => send({ type: "CHAT", text: `${quickChatMode} [${b.dataset.qcr}]` });
+  });
+  container.querySelectorAll("[data-qct]").forEach((b) => {
+    b.onclick = () => send({ type: "CHAT", text: b.dataset.qct });
+  });
+}
+
 let ws = null;
 let state = null;
 let buildMode = null;
@@ -402,6 +469,8 @@ function renderGame() {
   const chatList = $("desktop-chat-list");
   chatList.innerHTML = renderChatHtml();
   chatList.scrollTop = chatList.scrollHeight;
+  renderQuickChatBar($("desktop-quick-chat"));
+  renderBoardLegend();
 
   const logEl = $("desktop-log-pane");
   logEl.innerHTML = state.log.map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("");
@@ -416,7 +485,7 @@ function renderGame() {
     const cnt = me.resources[r];
     return `<div class="res-card bg-${r} ${cnt === 0 ? "zero" : ""}" data-quick-trade="${r}" title="Tap to trade ${RES_LABELS[r]}">
       <div class="rc-badge">${cnt}</div>
-      <div class="rc-art">${RES_SVG[r]}</div>
+      <div class="rc-art">${renderResArt(r)}</div>
       <div class="rc-name">${RES_LABELS[r]}</div>
     </div>`;
   }).join("");
@@ -504,6 +573,17 @@ function renderGame() {
   renderBoard(isMyTurn);
 }
 
+
+function renderBoardLegend() {
+  const el = $("board-legend");
+  if (!el || !state?.players) return;
+  el.innerHTML = state.players.map((p) => {
+    const tag = getPlayerInitials(p.name);
+    const you = p.id === state.youId ? " (You)" : "";
+    return `<span class="legend-pill"><span class="legend-tag" style="background:${p.color}">${tag}</span>${escapeHtml(p.name)}${you}</span>`;
+  }).join("");
+}
+
 function renderSpecialCardsHtml() {
   const lrHolder = state.players.find((p) => p.id === state.longestRoadPlayerId);
   const laHolder = state.players.find((p) => p.id === state.largestArmyPlayerId);
@@ -523,7 +603,7 @@ function renderSpecialCardsHtml() {
 
 function costChipsHtml(cost) {
   return Object.entries(cost)
-    .map(([r, amt]) => `<span class="mini-res-chip bg-${r}">${amt > 1 ? amt : ""}${RES_SVG[r]}</span>`)
+    .map(([r, amt]) => `<span class="mini-res-chip bg-${r}">${amt > 1 ? amt : ""}${renderResArt(r)}</span>`)
     .join("");
 }
 
@@ -603,7 +683,7 @@ function renderChatHtml() {
     return `<div style="color:var(--muted);font-size:0.78rem">No messages yet. Say hi or negotiate a trade!</div>`;
   }
   return chats.map((m) =>
-    `<div class="chat-msg"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${escapeHtml(m.text)}</div>`
+    `<div class="chat-msg"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${formatChatTextWithIcons(m.text)}</div>`
   ).join("");
 }
 
@@ -695,6 +775,7 @@ function renderSheetContent() {
     body.innerHTML = `
       <div class="chat-pane" style="height:44dvh;margin-bottom:10px">
         <div id="sheet-chat-list" class="chat-list">${renderChatHtml()}</div>
+        <div id="sheet-quick-chat" class="quick-chat-bar"></div>
         <form id="sheet-chat-form" class="chat-form">
           <input id="sheet-chat-input" type="text" maxlength="200" placeholder="Chat or negotiate a trade..." autocomplete="off" />
           <button type="submit" class="btn-primary">Send</button>
@@ -705,6 +786,7 @@ function renderSheetContent() {
     `;
     const scl = $("sheet-chat-list");
     scl.scrollTop = scl.scrollHeight;
+    renderQuickChatBar($("sheet-quick-chat"));
     $("sheet-chat-form").onsubmit = (e) => {
       e.preventDefault();
       const inp = $("sheet-chat-input");
@@ -726,7 +808,7 @@ function renderTapTradeSheet(body, me, inMain) {
       ${eligibleBank.map((giveR) => {
         const rate = getMyPortRate(giveR);
         const targets = RESOURCES.filter((x) => x !== giveR)
-          .map((recR) => `<button class="qb-btn bg-${recR}" data-qb-give="${giveR}" data-qb-rec="${recR}">${RES_SVG[recR]}</button>`)
+          .map((recR) => `<button class="qb-btn bg-${recR}" data-qb-give="${giveR}" data-qb-rec="${recR}">${renderResArt(recR)}</button>`)
           .join("");
         return `<div class="quick-bank-item">
           <span>Give <strong>${rate} ${RES_LABELS[giveR]}</strong> → Get 1:</span>
@@ -744,7 +826,7 @@ function renderTapTradeSheet(body, me, inMain) {
         const left = me.resources[r] - tradeGive[r];
         return `<button class="tap-res-btn bg-${r}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
           <span class="tap-count">${left}</span>
-          ${RES_SVG[r]}
+          ${renderResArt(r)}
           <span>${RES_LABELS[r]}</span>
         </button>`;
       }).join("");
@@ -752,7 +834,7 @@ function renderTapTradeSheet(body, me, inMain) {
   // 3. Tap-to-Select "You Want"
   const wantButtonsHtml = RESOURCES.map((r) =>
     `<button class="tap-res-btn bg-${r}" data-add-want="${r}">
-      ${RES_SVG[r]}
+      ${renderResArt(r)}
       <span>${RES_LABELS[r]}</span>
     </button>`
   ).join("");
@@ -838,6 +920,13 @@ function renderBoard(isMyTurn) {
 
   const R = 60;
   let html = HEX_PATTERNS_DEFS;
+  // Inject photo patterns if real-world images are present in /images/
+  const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
+    `<pattern id="photo-${t}" patternUnits="objectBoundingBox" width="1" height="1">
+      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
+    </pattern>`
+  ).join("");
+  if (photoDefs) html += `<defs>${photoDefs}</defs>`;
 
   // 1. Ports (Cleanly positioned in the ocean)
   for (const p of board.ports) {
@@ -867,9 +956,10 @@ function renderBoard(isMyTurn) {
     const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
 
     html += `<g ${clickable}>
-      <polygon points="${pts.join(" ")}" fill="url(#grad-${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
-      ${hexIllustration(h.terrain, h.x, h.y)}
-      <text x="${h.x}" y="${h.y - 26}" text-anchor="middle" fill="rgba(255,255,255,0.92)" font-size="9" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
+      <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "photo-" : "grad-"}${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
+      ${CUSTOM_PHOTOS[h.terrain] ? "" : hexIllustration(h.terrain, h.x, h.y)}
+      <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.72)" />
+      <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
     `;
     if (h.number) {
       const dots = 6 - Math.abs(7 - h.number);
@@ -881,10 +971,11 @@ function renderBoard(isMyTurn) {
     }
     if (isRobber) {
       html += `
-        <g transform="translate(${h.x + 22},${h.y + 18})">
-          <circle cx="0" cy="0" r="13" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
-          <circle cx="0" cy="-3" r="4" fill="#f59e0b" />
-          <path d="M-6,7 Q0,1 6,7" fill="#f59e0b" />
+        <g transform="translate(${h.x + 25},${h.y + 22})">
+          <title>Robber — Blocks resource production on this hex!</title>
+          <circle cx="0" cy="0" r="14" fill="#0f172a" stroke="#ef4444" stroke-width="2.5" />
+          <circle cx="0" cy="-3.5" r="4" fill="#f87171" />
+          <path d="M-6.5,6.5 Q0,0.5 6.5,6.5" fill="#f87171" />
         </g>
       `;
     }
@@ -921,15 +1012,24 @@ function renderBoard(isMyTurn) {
     }
   }
 
-  // 5. Built Settlements & Cities
+  // 5. Built Settlements & Cities (with clear Player Initials & Tooltip)
   for (const v of board.vertices) {
     if (!v.building) continue;
     const owner = state.players.find((p) => p.id === v.building.playerId);
+    const initials = getPlayerInitials(owner.name);
     if (v.building.type === "settlement") {
-      html += `<polygon points="${v.x},${v.y - 12} ${v.x + 11},${v.y - 2} ${v.x + 11},${v.y + 10} ${v.x - 11},${v.y + 10} ${v.x - 11},${v.y - 2}" fill="${owner.color}" stroke="#fff" stroke-width="2" />`;
+      html += `<g>
+        <title>${escapeHtml(owner.name)}'s Settlement</title>
+        <polygon points="${v.x},${v.y - 14} ${v.x + 13},${v.y - 2} ${v.x + 13},${v.y + 12} ${v.x - 13},${v.y + 12} ${v.x - 13},${v.y - 2}" fill="${owner.color}" stroke="#ffffff" stroke-width="2" />
+        <text x="${v.x}" y="${v.y + 7}" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="900" style="text-shadow:0 1px 2px #000">${initials}</text>
+      </g>`;
     } else {
-      html += `<rect x="${v.x - 13}" y="${v.y - 13}" width="26" height="26" rx="5" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
-               <text x="${v.x}" y="${v.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="900">🏰</text>`;
+      html += `<g>
+        <title>${escapeHtml(owner.name)}'s City (2x yield)</title>
+        <rect x="${v.x - 15}" y="${v.y - 14}" width="30" height="28" rx="6" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
+        <text x="${v.x}" y="${v.y - 2}" text-anchor="middle" fill="#fde047" font-size="8" font-weight="900">CITY</text>
+        <text x="${v.x}" y="${v.y + 10}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="900">${initials}</text>
+      </g>`;
     }
   }
 
@@ -1039,7 +1139,7 @@ function renderDiscardModal() {
   const btns = RESOURCES.filter((r) => me.resources[r] > 0).map((r) => {
     const left = me.resources[r] - discardPick[r];
     return `<button class="tap-res-btn bg-${r}" data-d-add="${r}" ${left <= 0 || picked >= req ? "disabled" : ""}>
-      <span class="tap-count">${left}</span>${RES_SVG[r]}<span>${RES_LABELS[r]}</span>
+      <span class="tap-count">${left}</span>${renderResArt(r)}<span>${RES_LABELS[r]}</span>
     </button>`;
   }).join("");
 
@@ -1087,7 +1187,7 @@ function playDevCard(cardType) {
       openModal(`
         <h3>🌾 Year of Plenty — Tap 2 Resources (${picks.length}/2)</h3>
         <div class="tap-card-row" style="margin-bottom:12px">
-          ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-yop="${r}">${RES_SVG[r]}<span>${RES_LABELS[r]}</span></button>`).join("")}
+          ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-yop="${r}">${renderResArt(r)}<span>${RES_LABELS[r]}</span></button>`).join("")}
         </div>
         <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
       `);
@@ -1107,7 +1207,7 @@ function playDevCard(cardType) {
     openModal(`
       <h3>💰 Monopoly — Tap 1 Resource to Claim All</h3>
       <div class="tap-card-row" style="margin-bottom:12px">
-        ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-mono="${r}">${RES_SVG[r]}<span>${RES_LABELS[r]}</span></button>`).join("")}
+        ${RESOURCES.map((r) => `<button class="tap-res-btn bg-${r}" data-mono="${r}">${renderResArt(r)}<span>${RES_LABELS[r]}</span></button>`).join("")}
       </div>
       <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
     `);

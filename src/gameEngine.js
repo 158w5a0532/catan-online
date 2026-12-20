@@ -51,7 +51,7 @@ export function shuffle(arr) {
   return a;
 }
 
-// Generate 19-hex board, 54 vertices, 72 edges, 9 cleanly-spaced coastal ports
+// Generate 19-hex board, 54 vertices, 72 edges, 9 guaranteed non-overlapping coastal ports
 export function generateBoard() {
   const R = 60;
   const sqrt3 = Math.sqrt(3);
@@ -176,7 +176,7 @@ export function generateBoard() {
     }
   }
 
-  // Place 9 ports cleanly along the outer ocean perimeter using outward hex-edge normals
+  // Place 9 ports cleanly along the outer ocean perimeter with strict anti-overlap check
   const coastalEdges = edges.filter((e) => e.hexIds.length === 1);
   coastalEdges.sort((e1, e2) => {
     const mx1 = (vertices[e1.v1].x + vertices[e1.v2].x) / 2;
@@ -198,16 +198,19 @@ export function generateBoard() {
     const type = portTypes[pIdx];
     const v1 = vertices[edge.v1];
     const v2 = vertices[edge.v2];
-    const hex = hexes[edge.hexIds[0]];
     const mx = (v1.x + v2.x) / 2;
     const my = (v1.y + v2.y) / 2;
 
-    // Outward normal directly away from the owning hex center (prevents overlap!)
-    const dx = mx - hex.x;
-    const dy = my - hex.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const px = +(mx + (dx / len) * 42).toFixed(2);
-    const py = +(my + (dy / len) * 42).toFixed(2);
+    // Push strictly radially outward from board center (0,0) until clear of ALL hexes
+    const rLen = Math.hypot(mx, my) || 1;
+    let dist = 42;
+    let px = mx + (mx / rLen) * dist;
+    let py = my + (my / rLen) * dist;
+    while (hexes.some((h) => Math.hypot(px - h.x, py - h.y) < R + 24) && dist < 90) {
+      dist += 6;
+      px = mx + (mx / rLen) * dist;
+      py = my + (my / rLen) * dist;
+    }
 
     v1.port = type;
     v2.port = type;
@@ -216,8 +219,8 @@ export function generateBoard() {
       type,
       v1: edge.v1,
       v2: edge.v2,
-      x: px,
-      y: py,
+      x: +px.toFixed(2),
+      y: +py.toFixed(2),
     });
   });
 
@@ -683,8 +686,13 @@ export function applyAction(state, playerId, action) {
         }
       } else {
         const gains = new Map();
+        const blockedHexes = [];
         for (const hex of state.board.hexes) {
-          if (hex.number !== sum || hex.id === state.board.robberHexId) continue;
+          if (hex.number !== sum) continue;
+          if (hex.id === state.board.robberHexId) {
+            blockedHexes.push(`${hex.terrain} (${hex.number})`);
+            continue;
+          }
           for (const v of state.board.vertices) {
             if (v.building && v.hexIds.includes(hex.id)) {
               const amt = v.building.type === "city" ? 2 : 1;
@@ -695,10 +703,13 @@ export function applyAction(state, playerId, action) {
             }
           }
         }
+        if (blockedHexes.length > 0) {
+          addLog(state, `🚫 Robber blocked ${blockedHexes.join(", ")} — no resources produced there!`);
+        }
         if (gains.size > 0) {
           const summary = [...gains.entries()].map(([n, list]) => `${n} (+${list.join(", ")})`).join("; ");
           addLog(state, `Production: ${summary}`);
-        } else {
+        } else if (blockedHexes.length === 0) {
           addLog(state, `No resources produced.`);
         }
         state.phase = "MAIN";
