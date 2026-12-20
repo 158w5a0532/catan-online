@@ -298,7 +298,12 @@ export class CatanRoom extends DurableObject {
       this.state.phase = "LOBBY";
       this.state.board = generateBoard();
       this.state.winnerId = null;
+      this.state.dice = null;
       this.state.lastProduction = null;
+      this.state.activeTrade = null;
+      this.state.pendingDiscards = [];
+      this.state.stealTargets = [];
+      this.state.freeRoadsLeft = 0;
       addLog(this.state, "Returned to lobby.");
       await this.saveState();
       this.broadcastState();

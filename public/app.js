@@ -55,35 +55,35 @@ const RES_SVG = {
   </svg>`,
 };
 
-// Detailed Illustrated SVG Patterns for the 19 Hex Board Tiles
-const HEX_PATTERNS_DEFS = `
-  <defs>
-    <radialGradient id="grad-wood" cx="50%" cy="40%" r="70%">
+// Unique-per-SVG Gradient & Photo Pattern Defs (Zero duplicate IDs, zero SVG <filter> bugs)
+function getHexPatternsDefs(prefix) {
+  const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
+    `<pattern id="${prefix}-photo-${t}" patternUnits="objectBoundingBox" width="1" height="1">
+      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
+    </pattern>`
+  ).join("");
+  return `<defs>
+    <radialGradient id="${prefix}-grad-wood" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#15803d"/><stop offset="100%" stop-color="#14532d"/>
     </radialGradient>
-    <radialGradient id="grad-brick" cx="50%" cy="40%" r="70%">
+    <radialGradient id="${prefix}-grad-brick" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#ea580c"/><stop offset="100%" stop-color="#9a3412"/>
     </radialGradient>
-    <radialGradient id="grad-sheep" cx="50%" cy="40%" r="70%">
+    <radialGradient id="${prefix}-grad-sheep" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#84cc16"/><stop offset="100%" stop-color="#4d7c0f"/>
     </radialGradient>
-    <radialGradient id="grad-wheat" cx="50%" cy="40%" r="70%">
+    <radialGradient id="${prefix}-grad-wheat" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#eab308"/><stop offset="100%" stop-color="#a16207"/>
     </radialGradient>
-    <radialGradient id="grad-ore" cx="50%" cy="40%" r="70%">
+    <radialGradient id="${prefix}-grad-ore" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#475569"/>
     </radialGradient>
-    <radialGradient id="grad-desert" cx="50%" cy="40%" r="70%">
+    <radialGradient id="${prefix}-grad-desert" cx="50%" cy="40%" r="70%">
       <stop offset="0%" stop-color="#f5d08a"/><stop offset="100%" stop-color="#c29552"/>
     </radialGradient>
-    <filter id="hex-3d-shadow" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="6" stdDeviation="4" flood-color="#020617" flood-opacity="0.55" />
-    </filter>
-    <filter id="piece-3d-shadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="3" stdDeviation="2" flood-color="#020617" flood-opacity="0.65" />
-    </filter>
-  </defs>
-`;
+    ${photoDefs}
+  </defs>`;
+}
 
 function hexIllustration(terrain, x, y) {
   if (terrain === "wood") {
@@ -220,12 +220,20 @@ function diePipsSvg(val) {
   </svg>`;
 }
 
+function stopDiceAnimation() {
+  if (diceAnimTimer) {
+    clearInterval(diceAnimTimer);
+    diceAnimTimer = null;
+  }
+}
+
 function renderBoardDiceTray(isMyTurn) {
   const tray = $("board-dice-tray");
   if (!tray || !state) return;
 
   const isSetup = state.phase.startsWith("SETUP_");
   if (isSetup || state.phase === "LOBBY") {
+    stopDiceAnimation();
     tray.classList.add("hidden");
     return;
   }
@@ -236,11 +244,8 @@ function renderBoardDiceTray(isMyTurn) {
   tray.classList.toggle("can-roll", canRollNow);
   tray.onclick = canRollNow ? requestRollDice : null;
 
-  const rollKey = state.dice ? `${state.turnNumber}:${state.dice[0]},${state.dice[1]}` : null;
-  const isNewRoll = rollKey && rollKey !== lastDiceRollKey;
-  if (rollKey) lastDiceRollKey = rollKey;
-
   if (canRollNow) {
+    stopDiceAnimation();
     tray.innerHTML = `
       <div class="dice-pair">
         <div class="board-die">${diePipsSvg(5)}</div>
@@ -252,6 +257,7 @@ function renderBoardDiceTray(isMyTurn) {
   }
 
   if (!state.dice) {
+    stopDiceAnimation();
     tray.innerHTML = `
       <div class="dice-pair" style="opacity:0.55">
         <div class="board-die">${diePipsSvg(3)}</div>
@@ -261,6 +267,14 @@ function renderBoardDiceTray(isMyTurn) {
     `;
     return;
   }
+
+  const rollKey = `${state.turnNumber}:${state.dice[0]},${state.dice[1]}`;
+  const isNewRoll = rollKey !== lastDiceRollKey;
+  // If the same roll is currently mid-tumble, let the animation finish cleanly without flicker
+  if (!isNewRoll && diceAnimTimer) return;
+
+  lastDiceRollKey = rollKey;
+  stopDiceAnimation();
 
   const [d1, d2] = state.dice;
   const sum = d1 + d2;
@@ -279,14 +293,13 @@ function renderBoardDiceTray(isMyTurn) {
 
   if (isNewRoll) {
     playSound("dice");
-    clearInterval(diceAnimTimer);
     let ticks = 0;
     diceAnimTimer = setInterval(() => {
       ticks++;
       const el1 = $("bd-1");
       const el2 = $("bd-2");
       if (!el1 || !el2 || ticks >= 6) {
-        clearInterval(diceAnimTimer);
+        stopDiceAnimation();
         if (el1) el1.innerHTML = diePipsSvg(d1);
         if (el2) el2.innerHTML = diePipsSvg(d2);
         return;
@@ -408,7 +421,7 @@ async function copyInviteLink() {
   `);
   const inp = $("fallback-link-inp");
   if (inp) { inp.focus(); inp.select(); }
-  $("m-link-close").onclick = closeModal;
+  $("m-link-close").onclick = () => closeModal(false);
 }
 
 function requestRollDice() {
@@ -430,8 +443,9 @@ function leaveCurrentRoom() {
   state = null;
   activeRoomCode = "";
   buildMode = null;
+  resetClientMatchState();
   closeBottomSheet();
-  closeModal();
+  closeModal(true);
   showScreen("join-screen");
 }
 
@@ -455,7 +469,7 @@ function openGameMenuModal() {
       <button class="btn-danger full-width" id="gm-leave">🚪 Leave Room</button>
       <button class="btn-primary full-width" id="gm-close">Resume Game</button>
     </div>
-  `);
+  `, "menu");
 
   $("modal-box").querySelectorAll("[data-menu-bot]").forEach((b) => {
     b.onclick = () => {
@@ -463,7 +477,7 @@ function openGameMenuModal() {
       closeModal();
     };
   });
-  $("gm-copy").onclick = () => { closeModal(); copyInviteLink(); };
+  $("gm-copy").onclick = () => { closeModal(true); copyInviteLink(); };
   if ($("gm-lobby")) {
     $("gm-lobby").onclick = () => {
       closeModal();
@@ -471,7 +485,7 @@ function openGameMenuModal() {
     };
   }
   $("gm-leave").onclick = leaveCurrentRoom;
-  $("gm-close").onclick = closeModal;
+  $("gm-close").onclick = () => closeModal(false);
 }
 
 let lobbySwapMode = "tiles"; // "tiles" | "numbers"
@@ -485,6 +499,7 @@ let tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardPick = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardModalOpen = false;
 let stealModalOpen = false;
+let activeModalType = null;
 let lastSeenChatCount = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -761,13 +776,32 @@ window.addEventListener("online", () => {
 function getMe() { return state.players.find((p) => p.id === state.youId); }
 function getActive() { return state.players[state.turnIndex]; }
 
+function resetClientMatchState() {
+  stopDiceAnimation();
+  buildMode = null;
+  discardModalOpen = false;
+  stealModalOpen = false;
+  activeModalType = null;
+  gameOverDismissed = false;
+  prevMyResources = null;
+  gainedResources.clear();
+  lastDiceRollKey = null;
+  lastProdAnimId = null;
+}
+
 function render() {
   if (!state) return;
   if (state.phase === "LOBBY") {
+    resetClientMatchState();
     closeBottomSheet();
+    closeModal(true);
+    const gameSvg = $("board-svg");
+    if (gameSvg) gameSvg.innerHTML = "";
     showScreen("lobby-screen");
     renderLobby();
   } else {
+    const lobbySvg = $("lobby-board-svg");
+    if (lobbySvg) lobbySvg.innerHTML = "";
     showScreen("game-screen");
     renderGame();
   }
@@ -837,13 +871,7 @@ function renderLobbyBoard() {
   }
 
   const R = 60;
-  let html = HEX_PATTERNS_DEFS;
-  const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
-    `<pattern id="lphoto-${t}" patternUnits="objectBoundingBox" width="1" height="1">
-      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
-    </pattern>`
-  ).join("");
-  if (photoDefs) html += `<defs>${photoDefs}</defs>`;
+  let html = getHexPatternsDefs("lobby");
 
   // Ports
   for (const p of board.ports) {
@@ -878,9 +906,9 @@ function renderLobbyBoard() {
     const dataAttr = isHost && !isDisabledNum ? `data-lhex="${h.id}"` : "";
     const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
 
-    html += `<g class="${cls}" ${dataAttr} filter="url(#hex-3d-shadow)">
+    html += `<g class="hex-group ${cls}" ${dataAttr}>
       <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
-      <polygon points="${pts.join(" ")}" fill="url(#lphoto-${h.terrain})" stroke="${isSel ? "#fde047" : "#f8fafc"}" stroke-width="${isSel ? "5" : "2.5"}" />
+      <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "lobby-photo-" : "lobby-grad-"}${h.terrain})" stroke="${isSel ? "#fde047" : "#f8fafc"}" stroke-width="${isSel ? "5" : "2.5"}" />
       <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.75)" />
       <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
     `;
@@ -1107,22 +1135,27 @@ function renderGame() {
   // Refresh open bottom sheet if any
   if (openSheet) renderSheetContent(false);
 
-  // Modals (Discard / Steal / Game Over)
-  if (state.phase === "DISCARD" && state.pendingDiscards.includes(state.youId)) {
-    if (!discardModalOpen) openDiscardModal();
+  // Modals (Discard / Steal / Game Over) — never clobber Guide/Menu, always restore mandatory prompts
+  const mustDiscard = state.phase === "DISCARD" && state.pendingDiscards.includes(state.youId);
+  const mustSteal = state.phase === "STEAL" && isMyTurn;
+
+  if (mustDiscard) {
+    if (!discardModalOpen && !activeModalType) openDiscardModal();
   } else if (discardModalOpen) {
     discardModalOpen = false;
-    closeModal();
+    if (activeModalType === "discard") closeModal(true);
   }
 
-  if (state.phase === "STEAL" && isMyTurn) {
-    if (!stealModalOpen) openStealModal();
+  if (mustSteal) {
+    if (!stealModalOpen && !activeModalType) openStealModal();
   } else if (stealModalOpen) {
     stealModalOpen = false;
-    closeModal();
+    if (activeModalType === "steal") closeModal(true);
   }
 
-  if (state.phase === "GAME_OVER" && !gameOverDismissed) openGameOverModal();
+  if (state.phase === "GAME_OVER" && !gameOverDismissed && activeModalType !== "menu" && activeModalType !== "guide") {
+    openGameOverModal();
+  }
 
   renderBoard(isMyTurn);
 }
@@ -1519,14 +1552,7 @@ function renderBoard(isMyTurn) {
   if (!board) return;
 
   const R = 60;
-  let html = HEX_PATTERNS_DEFS;
-  // Inject photo patterns if real-world images are present in /images/
-  const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
-    `<pattern id="photo-${t}" patternUnits="objectBoundingBox" width="1" height="1">
-      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
-    </pattern>`
-  ).join("");
-  if (photoDefs) html += `<defs>${photoDefs}</defs>`;
+  let html = getHexPatternsDefs("game");
 
   // 1. Ports (Cleanly positioned in the ocean)
   for (const p of board.ports) {
@@ -1555,7 +1581,7 @@ function renderBoard(isMyTurn) {
       pts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a)).toFixed(1)}`);
     }
     const isRobber = h.id === board.robberHexId;
-    const classes = [];
+    const classes = ["hex-group"];
     if (canMoveRobber && !isRobber) classes.push("hex-clickable");
     if (prodHexSet.has(h.id)) classes.push("hex-producing");
     const clsAttr = classes.length ? `class="${classes.join(" ")}"` : "";
@@ -1567,9 +1593,9 @@ function renderBoard(isMyTurn) {
       const a = (Math.PI / 180) * (60 * k + 30);
       basePts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a) + 7).toFixed(1)}`);
     }
-    html += `<g ${clsAttr} ${dataAttr} filter="url(#hex-3d-shadow)">
+    html += `<g ${clsAttr} ${dataAttr}>
       <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
-      <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "photo-" : "grad-"}${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
+      <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "game-photo-" : "game-grad-"}${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
       ${CUSTOM_PHOTOS[h.terrain] ? "" : hexIllustration(h.terrain, h.x, h.y)}
       <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.72)" />
       <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
@@ -1631,13 +1657,13 @@ function renderBoard(isMyTurn) {
     const owner = state.players.find((p) => p.id === v.building.playerId);
     const initials = getPlayerInitials(owner.name);
     if (v.building.type === "settlement") {
-      html += `<g filter="url(#piece-3d-shadow)">
+      html += `<g class="piece-group">
         <title>${escapeHtml(owner.name)}'s Settlement</title>
         <polygon points="${v.x},${v.y - 14} ${v.x + 13},${v.y - 2} ${v.x + 13},${v.y + 12} ${v.x - 13},${v.y + 12} ${v.x - 13},${v.y - 2}" fill="${owner.color}" stroke="#ffffff" stroke-width="2" />
         <text x="${v.x}" y="${v.y + 7}" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="900" style="text-shadow:0 1px 2px #000">${initials}</text>
       </g>`;
     } else {
-      html += `<g filter="url(#piece-3d-shadow)">
+      html += `<g class="piece-group">
         <title>${escapeHtml(owner.name)}'s City (2x yield)</title>
         <rect x="${v.x - 15}" y="${v.y - 14}" width="30" height="28" rx="6" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
         <text x="${v.x}" y="${v.y - 2}" text-anchor="middle" fill="#fde047" font-size="8" font-weight="900">CITY</text>
@@ -1736,12 +1762,29 @@ function clientEdgeLegal(e, playerId, setupVertexId) {
 }
 
 // --- MODALS ---
-function openModal(html) {
+function openModal(html, type = "generic") {
+  activeModalType = type;
   $("modal-box").innerHTML = html;
   $("modal-backdrop").classList.remove("hidden");
 }
-function closeModal() {
+function closeModal(force = false) {
+  const closingType = activeModalType;
+  activeModalType = null;
+  if (closingType === "discard") discardModalOpen = false;
+  if (closingType === "steal") stealModalOpen = false;
   $("modal-backdrop").classList.add("hidden");
+
+  // If closing an optional modal (Guide/Menu/Link) while a mandatory Discard or Steal is pending, restore it immediately
+  if (!force && state && state.phase !== "LOBBY") {
+    const active = getActive();
+    const isMyTurn = active && active.id === state.youId;
+    if (state.phase === "DISCARD" && state.pendingDiscards.includes(state.youId)) {
+      discardModalOpen = true;
+      renderDiscardModal();
+    } else if (state.phase === "STEAL" && isMyTurn) {
+      openStealModal();
+    }
+  }
 }
 
 function openCostsGuideModal() {
@@ -1755,8 +1798,8 @@ function openCostsGuideModal() {
     </div>
     <div class="special-cards-row" style="margin-bottom:12px">${renderSpecialCardsHtml()}</div>
     <div class="modal-actions"><button class="btn-primary" id="m-guide-close">Got it</button></div>
-  `);
-  $("m-guide-close").onclick = closeModal;
+  `, "guide");
+  $("m-guide-close").onclick = () => closeModal(false);
 }
 
 function openDiscardModal() {
@@ -1789,7 +1832,7 @@ function renderDiscardModal() {
     <div class="modal-actions">
       <button class="btn-primary" id="m-disc-go" ${picked !== req ? "disabled" : ""}>Discard ${req} Cards</button>
     </div>
-  `);
+  `, "discard");
   $("modal-box").querySelectorAll("[data-d-add]").forEach((b) => {
     b.onclick = () => { discardPick[b.dataset.dAdd] += 1; renderDiscardModal(); };
   });
@@ -1805,7 +1848,7 @@ function openStealModal() {
     const p = state.players.find((pl) => pl.id === id);
     return `<button class="btn-primary full-width" style="margin-bottom:8px" data-steal="${id}">Steal from ${escapeHtml(p.name)} (${p.resourceCount} cards)</button>`;
   }).join("");
-  openModal(`<h3>Robber — Choose Target</h3>${btns}`);
+  openModal(`<h3>Robber — Choose Target</h3>${btns}`, "steal");
   $("modal-box").querySelectorAll("[data-steal]").forEach((b) => {
     b.onclick = () => send({ type: "STEAL", targetPlayerId: b.dataset.steal });
   });
@@ -1826,7 +1869,7 @@ function playDevCard(cardType) {
         </div>
         <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
       `);
-      $("m-cancel").onclick = closeModal;
+      $("m-cancel").onclick = () => closeModal(false);
       $("modal-box").querySelectorAll("[data-yop]").forEach((b) => {
         b.onclick = () => {
           picks.push(b.dataset.yop);
@@ -1846,7 +1889,7 @@ function playDevCard(cardType) {
       </div>
       <div class="modal-actions"><button class="btn-secondary" id="m-cancel">Cancel</button></div>
     `);
-    $("m-cancel").onclick = closeModal;
+    $("m-cancel").onclick = () => closeModal(false);
     $("modal-box").querySelectorAll("[data-mono]").forEach((b) => {
       b.onclick = () => { send({ type: "PLAY_DEV_CARD", cardType, resource: b.dataset.mono }); closeModal(); };
     });
@@ -1863,7 +1906,7 @@ function openGameOverModal() {
     <div class="modal-actions">
       ${isHost ? '<button class="btn-secondary" id="go-lobby">Lobby</button><button class="btn-primary" id="go-again">Play Again</button>' : '<button class="btn-secondary" id="go-close">Close</button>'}
     </div>
-  `);
+  `, "gameover");
   if ($("go-lobby")) $("go-lobby").onclick = () => { closeModal(); send({ type: "BACK_TO_LOBBY" }); };
   if ($("go-again")) $("go-again").onclick = () => { closeModal(); send({ type: "START_GAME" }); };
   if ($("go-close")) $("go-close").onclick = () => { gameOverDismissed = true; closeModal(); };

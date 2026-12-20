@@ -31,7 +31,7 @@ html, body {
 .screen.active { display: flex; }
 
 /* JOIN & LOBBY */
-#join-screen, #lobby-screen {
+#auth-screen, #join-screen, #lobby-screen {
   align-items: center;
   justify-content: center;
   padding: 16px;
@@ -1780,7 +1780,7 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
   .left-sidebar, .right-sidebar, .mobile-players-strip {
     display: none !important;
   }
-  #game-screen {
+  #game-screen.active {
     display: grid;
     grid-template-rows: auto 1fr;
     grid-template-columns: 1fr 230px;
@@ -1828,4 +1828,15 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
     width: 22px;
     height: 22px;
   }
+}
+
+
+/* =========================================================
+   V10 FIXES: NATIVE CSS 3D DROP SHADOWS (ZERO SVG FILTER BUGS)
+   ========================================================= */
+.hex-group {
+  filter: drop-shadow(0 5px 4px rgba(2, 6, 23, 0.52));
+}
+.piece-group {
+  filter: drop-shadow(0 2px 2px rgba(2, 6, 23, 0.65));
 }
