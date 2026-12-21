@@ -1840,3 +1840,85 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
 .piece-group {
   filter: drop-shadow(0 2px 2px rgba(2, 6, 23, 0.65));
 }
+/* =========================================================
+   MOBILE PORTRAIT PATCH: FULL-WIDTH BOARD, LARGER HEXES & DOCK
+   ========================================================= */
+@media (max-width: 1024px) {
+  html, body, #game-screen.active {
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  .game-layout {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .board-stage {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 4px 2px 6px;
+    align-items: stretch;
+  }
+
+  #board-svg {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: none;
+    flex: 1 1 auto;
+    display: block;
+  }
+
+  .board-dice-tray {
+    align-self: center;
+    margin-top: 4px;
+  }
+
+  .mobile-dock {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .mobile-card-hand {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+    padding: 8px 6px 5px;
+  }
+
+  .mobile-card-hand .res-card {
+    padding: 5px 2px 4px;
+    min-width: 0;
+  }
+
+  .mobile-card-hand .res-card .rc-art {
+    width: 100%;
+    max-width: 44px;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+
+  .mobile-card-hand .res-card .rc-name {
+    font-size: 0.62rem;
+    letter-spacing: 0.01em;
+  }
+
+  .mobile-nav-bar {
+    grid-template-columns: 1.25fr repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    padding: 5px 6px 8px;
+  }
+
+  .m-primary-btn,
+  .m-nav-btn {
+    min-height: 48px;
+  }
+
+  .m-nav-btn small {
+    font-size: 0.68rem;
+  }
+}
+
