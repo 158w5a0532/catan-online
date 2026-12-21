@@ -61,6 +61,9 @@ export function chooseBotAction(state) {
   if (!bot || !bot.isBot) return null;
 
   switch (state.phase) {
+    case "ROLL_OFF":
+      return { type: "ROLL_OFF" };
+
     case "SETUP_SETTLEMENT_1":
     case "SETUP_SETTLEMENT_2": {
       const legal = state.board.vertices.filter((v) =>

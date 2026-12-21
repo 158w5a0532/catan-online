@@ -2,15 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "catan-online",
   "main": "src/index.js",
-  "compatibility_date": "2026-12-16",
-  "workers_dev": true,
-  "preview_urls": true,
-  "vars": {
-    "GAME_PASSWORD": "SETTLERS2026"
-  },
+  "compatibility_date": "2026-04-01",
   "assets": {
     "directory": "./public",
-    "run_worker_first": ["/api/*"]
+    "binding": "ASSETS"
   },
   "durable_objects": {
     "bindings": [
@@ -25,5 +20,8 @@
       "tag": "v1",
       "new_sqlite_classes": ["CatanRoom"]
     }
-  ]
+  ],
+  "vars": {
+    "GAME_PASSWORD": "SETTLERS2026"
+  }
 }

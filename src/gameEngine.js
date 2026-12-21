@@ -1,4 +1,4 @@
-// Authoritative 2-4 Player Catan Rules Engine
+// Authoritative 2-4 Player Catan Rules Engine (v12)
 
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const PLAYER_COLORS = [
@@ -20,6 +20,8 @@ export const LIMITS = {
   settlements: 5,
   cities: 4,
 };
+
+const ALPHABET_CHITS = "ABCDEFGHIJKLMNOPQR".split("");
 
 export function emptyResources() {
   return { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
@@ -51,7 +53,7 @@ export function shuffle(arr) {
   return a;
 }
 
-// Generate 19-hex board, 54 vertices, 72 edges, 9 guaranteed non-overlapping coastal ports
+// Generate 19-hex board with anti-clumping, no adjacent 6/8, randomized number tokens + paired random alphabet chits
 export function generateBoard() {
   const R = 60;
   const sqrt3 = Math.sqrt(3);
@@ -81,22 +83,31 @@ export function generateBoard() {
     return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1;
   };
 
-  // Pick the most balanced board (no adjacent 6/8s AND minimal same-terrain clumping)
   let hexes = [];
   let bestClumpScore = Infinity;
   for (let attempt = 0; attempt < 400; attempt++) {
     const terrains = shuffle(terrainBag);
     const nums = shuffle(numberBag);
+    const letters = shuffle(ALPHABET_CHITS);
     let ni = 0;
     const candidate = coords.map((c, idx) => {
       const terrain = terrains[idx];
       const num = terrain === "desert" ? null : nums[ni++];
+      const chitLetter = terrain === "desert" ? null : letters[idx % letters.length];
       const x = R * sqrt3 * (c.q + c.r / 2);
       const y = R * 1.5 * c.r;
-      return { id: idx, q: c.q, r: c.r, terrain, number: num, x: +x.toFixed(2), y: +y.toFixed(2) };
+      return {
+        id: idx,
+        q: c.q,
+        r: c.r,
+        terrain,
+        number: num,
+        chitLetter,
+        x: +x.toFixed(2),
+        y: +y.toFixed(2),
+      };
     });
 
-    // Strict rule: no two 6/8 tokens adjacent
     let validHot = true;
     const hot = candidate.filter((h) => h.number === 6 || h.number === 8);
     for (let i = 0; i < hot.length; i++) {
@@ -110,7 +121,6 @@ export function generateBoard() {
     }
     if (!validHot) continue;
 
-    // Anti-clumping score: count adjacent hexes sharing the same terrain or same number
     let clumpScore = 0;
     for (let i = 0; i < candidate.length; i++) {
       for (let j = i + 1; j < candidate.length; j++) {
@@ -124,6 +134,18 @@ export function generateBoard() {
       bestClumpScore = clumpScore;
       hexes = candidate;
       if (clumpScore === 0) break;
+    }
+  }
+
+  // Ensure every non-desert hex has a unique random alphabet letter
+  const usedLetters = shuffle(ALPHABET_CHITS);
+  let li = 0;
+  for (const h of hexes) {
+    if (h.terrain === "desert") {
+      h.chitLetter = null;
+      h.number = null;
+    } else {
+      h.chitLetter = usedLetters[li++];
     }
   }
 
@@ -192,7 +214,6 @@ export function generateBoard() {
     }
   }
 
-  // Place 9 ports cleanly along the outer ocean perimeter with strict anti-overlap check
   const coastalEdges = edges.filter((e) => e.hexIds.length === 1);
   coastalEdges.sort((e1, e2) => {
     const mx1 = (vertices[e1.v1].x + vertices[e1.v2].x) / 2;
@@ -217,7 +238,6 @@ export function generateBoard() {
     const mx = (v1.x + v2.x) / 2;
     const my = (v1.y + v2.y) / 2;
 
-    // Push strictly radially outward from board center (0,0) until clear of ALL hexes
     const rLen = Math.hypot(mx, my) || 1;
     let dist = 42;
     let px = mx + (mx / rLen) * dist;
@@ -260,9 +280,11 @@ export function createDevDeck() {
   ]);
 }
 
-export function createInitialRoomState(roomCode) {
+export function createInitialRoomState(roomCode, utcDay = "") {
   return {
     roomCode,
+    createdUtcDay: utcDay,
+    usedForGame: false,
     phase: "LOBBY",
     hostId: null,
     players: [],
@@ -275,6 +297,13 @@ export function createInitialRoomState(roomCode) {
     dice: null,
     lastProduction: null,
     lastSetupVertexId: null,
+    numbersRevealed: false,
+    rollOffRolls: {},
+    rollOffPending: [],
+    rollOffRound: 0,
+    setupOrderHighToLow: [],
+    setupOrderLowToHigh: [],
+    secondSettlementVertices: {},
     pendingDiscards: [],
     stealTargets: [],
     robberReturnPhase: "MAIN",
@@ -321,6 +350,7 @@ export function createPlayer({ id, token, name, isBot, colorIndex }) {
     devCards: [],
     devCardPlayedThisTurn: false,
     knightsPlayed: 0,
+    sevensRolled: 0,
     roadsBuilt: 0,
     settlementsBuilt: 0,
     citiesBuilt: 0,
@@ -336,9 +366,13 @@ export function getActivePlayer(state) {
 }
 
 export function startGame(state) {
+  if (state.usedForGame) {
+    return { error: "This room key has already been used for a game. Create a new room." };
+  }
   if (state.players.length < 2 || state.players.length > 4) {
     return { error: "Need 2 to 4 players (humans + AI bots) to start." };
   }
+  state.usedForGame = true;
   const hasExistingPieces = state.board && (
     state.board.vertices.some((v) => v.building) ||
     state.board.edges.some((e) => e.road)
@@ -347,7 +381,6 @@ export function startGame(state) {
     state.board = generateBoard();
   }
   state.devDeck = createDevDeck();
-  state.players = shuffle(state.players);
   state.players.forEach((p, idx) => {
     p.color = PLAYER_COLORS[idx].hex;
     p.colorName = PLAYER_COLORS[idx].name;
@@ -355,11 +388,20 @@ export function startGame(state) {
     p.devCards = [];
     p.devCardPlayedThisTurn = false;
     p.knightsPlayed = 0;
+    p.sevensRolled = 0;
     p.roadsBuilt = 0;
     p.settlementsBuilt = 0;
     p.citiesBuilt = 0;
   });
-  state.phase = "SETUP_SETTLEMENT_1";
+
+  state.phase = "ROLL_OFF";
+  state.numbersRevealed = false;
+  state.rollOffRolls = {};
+  state.rollOffPending = state.players.map((p) => p.id);
+  state.rollOffRound = 1;
+  state.setupOrderHighToLow = [];
+  state.setupOrderLowToHigh = [];
+  state.secondSettlementVertices = {};
   state.turnIndex = 0;
   state.turnNumber = 1;
   state.roundId = 1;
@@ -378,7 +420,155 @@ export function startGame(state) {
   state.activeTrade = null;
   state.winnerId = null;
   state.log = [];
-  addLog(state, `Game started (${state.players.length} players)! ${state.players[0].name} places the first settlement.`);
+  addLog(state, `Game started! Opening dice roll-off (Round 1): roll to decide setup order. Numbers are hidden behind alphabet chits until all 2nd settlements are placed.`);
+  return { ok: true };
+}
+
+function finalizeRollOffOrder(state) {
+  const entries = state.players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    score: state.rollOffRolls[p.id] ?? 0,
+  }));
+
+  // Group by score descending
+  const byScore = new Map();
+  for (const e of entries) {
+    if (!byScore.has(e.score)) byScore.set(e.score, []);
+    byScore.get(e.score).push(e);
+  }
+  const scoresDesc = [...byScore.keys()].sort((a, b) => b - a);
+
+  const ordered = [];
+  const tiedIds = [];
+  for (const sc of scoresDesc) {
+    const group = byScore.get(sc);
+    if (group.length > 1 && ordered.length === 0) {
+      // Top tie must re-roll first to determine who picks first
+      tiedIds.push(...group.map((g) => g.id));
+    } else if (group.length > 1) {
+      // Resolve any remaining ties with a re-roll round
+      for (const g of group) tiedIds.push(g.id);
+    } else {
+      ordered.push(group[0].id);
+    }
+  }
+
+  // Simpler, rock-solid tie-breaker: if ANY score has >1 player, all tied players re-roll
+  const anyTiedIds = [];
+  for (const sc of scoresDesc) {
+    const group = byScore.get(sc);
+    if (group.length > 1) {
+      for (const g of group) anyTiedIds.push(g.id);
+    }
+  }
+
+  if (anyTiedIds.length > 0) {
+    state.rollOffRound += 1;
+    state.rollOffPending = anyTiedIds;
+    const names = anyTiedIds.map((id) => getPlayer(state, id)?.name).join(", ");
+    addLog(state, `🎲 Tie detected! ${names} must re-roll in Roll-Off Round ${state.rollOffRound}.`);
+    const nextIdx = state.players.findIndex((p) => p.id === anyTiedIds[0]);
+    state.turnIndex = nextIdx >= 0 ? nextIdx : 0;
+    return;
+  }
+
+  const highToLow = [...entries].sort((a, b) => b.score - a.score).map((e) => e.id);
+  const lowToHigh = [...highToLow].reverse();
+  state.setupOrderHighToLow = highToLow;
+  state.setupOrderLowToHigh = lowToHigh;
+
+  const summary = highToLow.map((id, i) => `${i + 1}. ${getPlayer(state, id).name} (${state.rollOffRolls[id]})`).join(" → ");
+  addLog(state, `🏁 Roll-off complete! 1st setup order (highest → lowest): ${summary}.`);
+
+  state.phase = "SETUP_SETTLEMENT_1";
+  state.turnIndex = state.players.findIndex((p) => p.id === highToLow[0]);
+  state.dice = null;
+}
+
+function grantDelayedStartingResources(state) {
+  const summaries = [];
+  for (const p of state.players) {
+    const vId = state.secondSettlementVertices[p.id];
+    if (vId === undefined) continue;
+    const v = state.board.vertices[vId];
+    if (!v) continue;
+    const gained = [];
+    for (const hId of v.hexIds) {
+      const hex = state.board.hexes[hId];
+      if (hex && hex.terrain !== "desert") {
+        p.resources[hex.terrain] += 1;
+        gained.push(hex.terrain);
+      }
+    }
+    if (gained.length > 0) {
+      summaries.push(`${p.name} (+${gained.join(", ")})`);
+    }
+  }
+  if (summaries.length > 0) {
+    addLog(state, `🎁 Numbers revealed! Starting resources granted: ${summaries.join("; ")}.`);
+  } else {
+    addLog(state, `🔓 Numbers revealed!`);
+  }
+}
+
+function hasAdjacentHotNumbers(hexes) {
+  const hot = hexes.filter((h) => h.number === 6 || h.number === 8);
+  for (let i = 0; i < hot.length; i++) {
+    for (let j = i + 1; j < hot.length; j++) {
+      const dq = hot[i].q - hot[j].q;
+      const dr = hot[i].r - hot[j].r;
+      if (Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function swapBoardTiles(state, hexIdA, hexIdB) {
+  if (state.phase !== "LOBBY" || !state.board) return { error: "Board can only be edited in the lobby." };
+  const a = state.board.hexes[hexIdA];
+  const b = state.board.hexes[hexIdB];
+  if (!a || !b || a.id === b.id) return { error: "Select two different hexes to swap." };
+
+  const tmpTerrain = a.terrain;
+  const tmpNumber = a.number;
+  a.terrain = b.terrain;
+  a.number = b.number;
+  b.terrain = tmpTerrain;
+  b.number = tmpNumber;
+
+  if (hasAdjacentHotNumbers(state.board.hexes)) {
+    b.terrain = a.terrain;
+    b.number = a.number;
+    a.terrain = tmpTerrain;
+    a.number = tmpNumber;
+    return { error: "Invalid swap: 6 and 8 cannot be placed next to each other." };
+  }
+
+  const desertHex = state.board.hexes.find((h) => h.terrain === "desert");
+  if (desertHex) state.board.robberHexId = desertHex.id;
+  return { ok: true };
+}
+
+export function swapBoardNumbers(state, hexIdA, hexIdB) {
+  if (state.phase !== "LOBBY" || !state.board) return { error: "Board can only be edited in the lobby." };
+  const a = state.board.hexes[hexIdA];
+  const b = state.board.hexes[hexIdB];
+  if (!a || !b || a.id === b.id) return { error: "Select two different hexes to swap." };
+  if (a.terrain === "desert" || b.terrain === "desert") {
+    return { error: "Desert has no number token — use Swap Tiles to move Desert." };
+  }
+  const tmp = a.number;
+  a.number = b.number;
+  b.number = tmp;
+
+  if (hasAdjacentHotNumbers(state.board.hexes)) {
+    b.number = a.number;
+    a.number = tmp;
+    return { error: "Invalid swap: 6 and 8 cannot be placed next to each other." };
+  }
   return { ok: true };
 }
 
@@ -531,6 +721,26 @@ export function applyAction(state, playerId, action) {
 
   const active = getActivePlayer(state);
 
+  if (action.type === "ROLL_OFF") {
+    if (state.phase !== "ROLL_OFF") return { error: "Not in opening roll-off." };
+    if (!state.rollOffPending.includes(playerId)) return { error: "You already rolled in this round." };
+    const d1 = 1 + Math.floor(Math.random() * 6);
+    const d2 = 1 + Math.floor(Math.random() * 6);
+    const sum = d1 + d2;
+    state.dice = [d1, d2];
+    state.rollOffRolls[playerId] = sum;
+    state.rollOffPending = state.rollOffPending.filter((id) => id !== playerId);
+    addLog(state, `🎲 ${player.name} rolled ${d1} + ${d2} = ${sum} for setup order.`);
+
+    if (state.rollOffPending.length > 0) {
+      const nextIdx = state.players.findIndex((p) => p.id === state.rollOffPending[0]);
+      state.turnIndex = nextIdx >= 0 ? nextIdx : 0;
+    } else {
+      finalizeRollOffOrder(state);
+    }
+    return { ok: true };
+  }
+
   if (action.type === "DISCARD") {
     if (state.phase !== "DISCARD") return { error: "Not in discard phase." };
     if (!state.pendingDiscards.includes(playerId)) return { error: "You do not need to discard." };
@@ -610,15 +820,7 @@ export function applyAction(state, playerId, action) {
         state.phase = "SETUP_ROAD_1";
       } else if (state.phase === "SETUP_SETTLEMENT_2") {
         state.lastSetupVertexId = vertexId;
-        const gained = [];
-        for (const hId of state.board.vertices[vertexId].hexIds) {
-          const hex = state.board.hexes[hId];
-          if (hex.terrain !== "desert") {
-            player.resources[hex.terrain] += 1;
-            gained.push(hex.terrain);
-          }
-        }
-        if (gained.length) addLog(state, `${player.name} collected starting resources (${gained.join(", ")}).`);
+        state.secondSettlementVertices[playerId] = vertexId;
         state.phase = "SETUP_ROAD_2";
       } else {
         updateLongestRoad(state);
@@ -645,20 +847,34 @@ export function applyAction(state, playerId, action) {
       addLog(state, `${player.name} built a road.`);
 
       if (state.phase === "SETUP_ROAD_1") {
-        if (state.turnIndex < state.players.length - 1) {
-          state.turnIndex += 1;
+        const order = state.setupOrderHighToLow;
+        const pos = order.indexOf(playerId);
+        if (pos < order.length - 1) {
+          const nextId = order[pos + 1];
+          state.turnIndex = state.players.findIndex((p) => p.id === nextId);
           state.phase = "SETUP_SETTLEMENT_1";
         } else {
+          // Reverse order (lowest -> highest) for 2nd settlement & road
+          const firstLowId = state.setupOrderLowToHigh[0];
+          state.turnIndex = state.players.findIndex((p) => p.id === firstLowId);
           state.phase = "SETUP_SETTLEMENT_2";
+          addLog(state, `2nd setup round (lowest roll → highest roll): ${getActivePlayer(state).name} places first.`);
         }
       } else if (state.phase === "SETUP_ROAD_2") {
-        if (state.turnIndex > 0) {
-          state.turnIndex -= 1;
+        const order = state.setupOrderLowToHigh;
+        const pos = order.indexOf(playerId);
+        if (pos < order.length - 1) {
+          const nextId = order[pos + 1];
+          state.turnIndex = state.players.findIndex((p) => p.id === nextId);
           state.phase = "SETUP_SETTLEMENT_2";
         } else {
+          state.numbersRevealed = true;
+          grantDelayedStartingResources(state);
+          const firstHighId = state.setupOrderHighToLow[0];
+          state.turnIndex = state.players.findIndex((p) => p.id === firstHighId);
           state.phase = "PRE_ROLL";
           state.turnNumber = 1;
-          addLog(state, `Setup complete! ${state.players[0].name}'s turn to roll.`);
+          addLog(state, `Setup complete! ${getActivePlayer(state).name}'s turn to roll.`);
         }
       } else if (state.phase === "ROAD_BUILDING") {
         updateLongestRoad(state);
@@ -703,16 +919,22 @@ export function applyAction(state, playerId, action) {
 
       if (sum === 7) {
         state.lastProduction = null;
-        state.robberReturnPhase = "MAIN";
-        state.pendingDiscards = state.players
-          .filter((p) => totalResources(p.resources) > 7)
-          .map((p) => p.id);
-        if (state.pendingDiscards.length > 0) {
-          state.phase = "DISCARD";
-          addLog(state, `A 7 was rolled! Players with >7 cards must discard half.`);
+        player.sevensRolled = (player.sevensRolled || 0) + 1;
+        if (player.sevensRolled === 1) {
+          addLog(state, `🕊️ First-7 grace! ${player.name} rolled 7 for the first time — no discard, robber, or steal.`);
+          state.phase = "MAIN";
         } else {
-          state.phase = "MOVE_ROBBER";
-          addLog(state, `${player.name} must move the robber.`);
+          state.robberReturnPhase = "MAIN";
+          state.pendingDiscards = state.players
+            .filter((p) => totalResources(p.resources) > 7)
+            .map((p) => p.id);
+          if (state.pendingDiscards.length > 0) {
+            state.phase = "DISCARD";
+            addLog(state, `A 7 was rolled! Players with >7 cards must discard half.`);
+          } else {
+            state.phase = "MOVE_ROBBER";
+            addLog(state, `${player.name} must move the robber.`);
+          }
         }
       } else {
         const gains = new Map();
@@ -761,7 +983,6 @@ export function applyAction(state, playerId, action) {
         state.phase = "MAIN";
       }
 
-      // Track round dice completion: once all players have rolled in this round, clear chat for the next round
       if (!Array.isArray(state.diceRolledThisRound)) state.diceRolledThisRound = [];
       if (!state.diceRolledThisRound.includes(playerId)) {
         state.diceRolledThisRound.push(playerId);
@@ -842,7 +1063,6 @@ export function applyAction(state, playerId, action) {
         return { error: "Only a Knight can be played before rolling." };
       }
 
-      // Validate card-specific preconditions BEFORE consuming the card
       if (action.cardType === "road_building") {
         const remaining = LIMITS.roads - player.roadsBuilt;
         const anyLegal = state.board.edges.some((e) => isEdgeAvailableForRoad(state, e.id, playerId));
@@ -977,14 +1197,29 @@ function stealRandomCard(state, thief, victim) {
 
 export function serializeStateForPlayer(state, viewerId) {
   const revealAll = state.phase === "GAME_OVER";
+  const showNumbers = state.numbersRevealed || revealAll;
+  const safeBoard = state.board ? {
+    ...state.board,
+    hexes: state.board.hexes.map((h) => ({
+      ...h,
+      number: showNumbers ? h.number : null,
+    })),
+  } : null;
+
   return {
     roomCode: state.roomCode,
+    createdUtcDay: state.createdUtcDay || "",
+    usedForGame: !!state.usedForGame,
     phase: state.phase,
     hostId: state.hostId,
     turnIndex: state.turnIndex,
     turnNumber: state.turnNumber,
     roundId: state.roundId || 0,
     diceRolledCount: (state.diceRolledThisRound || []).length,
+    numbersRevealed: showNumbers,
+    rollOffRolls: state.rollOffRolls || {},
+    rollOffPending: state.rollOffPending || [],
+    rollOffRound: state.rollOffRound || 0,
     dice: state.dice,
     lastProduction: state.lastProduction || null,
     lastSetupVertexId: state.lastSetupVertexId,
@@ -998,7 +1233,7 @@ export function serializeStateForPlayer(state, viewerId) {
     activeTrade: state.activeTrade,
     winnerId: state.winnerId,
     devDeckCount: state.devDeck.length,
-    board: state.board,
+    board: safeBoard,
     log: state.log || [],
     chat: state.chat || [],
     youId: viewerId,
@@ -1012,6 +1247,7 @@ export function serializeStateForPlayer(state, viewerId) {
         color: p.color,
         colorName: p.colorName,
         knightsPlayed: p.knightsPlayed,
+        sevensRolled: p.sevensRolled || 0,
         roadsBuilt: p.roadsBuilt,
         settlementsBuilt: p.settlementsBuilt,
         citiesBuilt: p.citiesBuilt,
@@ -1024,66 +1260,4 @@ export function serializeStateForPlayer(state, viewerId) {
       };
     }),
   };
-}
-
-
-function hasAdjacentHotNumbers(hexes) {
-  const hot = hexes.filter((h) => h.number === 6 || h.number === 8);
-  for (let i = 0; i < hot.length; i++) {
-    for (let j = i + 1; j < hot.length; j++) {
-      const dq = hot[i].q - hot[j].q;
-      const dr = hot[i].r - hot[j].r;
-      if (Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function swapBoardTiles(state, hexIdA, hexIdB) {
-  if (state.phase !== "LOBBY" || !state.board) return { error: "Board can only be edited in the lobby." };
-  const a = state.board.hexes[hexIdA];
-  const b = state.board.hexes[hexIdB];
-  if (!a || !b || a.id === b.id) return { error: "Select two different hexes to swap." };
-
-  const tmpTerrain = a.terrain;
-  const tmpNumber = a.number;
-  a.terrain = b.terrain;
-  a.number = b.number;
-  b.terrain = tmpTerrain;
-  b.number = tmpNumber;
-
-  if (hasAdjacentHotNumbers(state.board.hexes)) {
-    // Revert illegal swap
-    b.terrain = a.terrain;
-    b.number = a.number;
-    a.terrain = tmpTerrain;
-    a.number = tmpNumber;
-    return { error: "Invalid swap: 6 and 8 cannot be placed next to each other." };
-  }
-
-  const desertHex = state.board.hexes.find((h) => h.terrain === "desert");
-  if (desertHex) state.board.robberHexId = desertHex.id;
-  return { ok: true };
-}
-
-export function swapBoardNumbers(state, hexIdA, hexIdB) {
-  if (state.phase !== "LOBBY" || !state.board) return { error: "Board can only be edited in the lobby." };
-  const a = state.board.hexes[hexIdA];
-  const b = state.board.hexes[hexIdB];
-  if (!a || !b || a.id === b.id) return { error: "Select two different hexes to swap." };
-  if (a.terrain === "desert" || b.terrain === "desert") {
-    return { error: "Desert has no number token — use Swap Tiles to move Desert." };
-  }
-  const tmp = a.number;
-  a.number = b.number;
-  b.number = tmp;
-
-  if (hasAdjacentHotNumbers(state.board.hexes)) {
-    b.number = a.number;
-    a.number = tmp;
-    return { error: "Invalid swap: 6 and 8 cannot be placed next to each other." };
-  }
-  return { ok: true };
 }

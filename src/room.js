@@ -65,7 +65,21 @@ export class CatanRoom extends DurableObject {
     if (url.pathname === "/check") {
       const roomCode = (url.searchParams.get("room") || "CATAN").toUpperCase();
       const token = url.searchParams.get("token") || "";
+      const utcDay = url.searchParams.get("utcDay") || "";
       await this.loadState(roomCode);
+      if (this.state.createdUtcDay && utcDay && this.state.createdUtcDay !== utcDay) {
+        return Response.json({ ok: false, error: "This room expired at the end of the UTC day. Create a new room." }, { status: 410 });
+      }
+      if (!this.state.createdUtcDay && utcDay) this.state.createdUtcDay = utcDay;
+      if (this.state.phase === "GAME_OVER" || this.state.usedForGame) {
+        const existing = token ? this.state.players.find((p) => !p.isBot && p.token === token) : null;
+        if (existing && this.state.phase === "GAME_OVER") {
+          return Response.json({ ok: false, error: "This single-use room has completed. Create a new room." }, { status: 410 });
+        }
+        if (!existing) {
+          return Response.json({ ok: false, error: "This room key has already been used or completed." }, { status: 410 });
+        }
+      }
       const existing = token ? this.state.players.find((p) => !p.isBot && p.token === token) : null;
       if (existing) return Response.json({ ok: true, reconnect: true });
       if (this.state.phase !== "LOBBY") {
@@ -88,9 +102,18 @@ export class CatanRoom extends DurableObject {
 
     await this.loadState(roomCode);
 
+    const utcDay = url.searchParams.get("utcDay") || "";
+    if (this.state.createdUtcDay && utcDay && this.state.createdUtcDay !== utcDay) {
+      return new Response("Room expired at UTC day end", { status: 410 });
+    }
+    if (!this.state.createdUtcDay && utcDay) this.state.createdUtcDay = utcDay;
+
     let player = this.state.players.find((p) => !p.isBot && p.token === token);
 
     if (!player) {
+      if (this.state.phase === "GAME_OVER" || this.state.usedForGame) {
+        return new Response("Single-use room already completed", { status: 410 });
+      }
       if (this.state.phase !== "LOBBY") return new Response("Game already started", { status: 403 });
       if (this.state.players.length >= 4) return new Response("Room is full (max 4 players)", { status: 403 });
       const id = `p_${crypto.randomUUID().slice(0, 8)}`;
@@ -367,7 +390,9 @@ export class CatanRoom extends DurableObject {
         );
 
       const active = getActivePlayer(this.state);
-      const botIsActive = active?.isBot && this.state.phase !== "DISCARD";
+      const botNeedsRollOff = this.state.phase === "ROLL_OFF" &&
+        (this.state.rollOffPending || []).some((id) => getPlayer(this.state, id)?.isBot);
+      const botIsActive = (active?.isBot && this.state.phase !== "DISCARD") || botNeedsRollOff;
 
       if (botNeedsDiscard || botNeedsTradeResponse || botIsActive) {
         await this.ctx.storage.setAlarm(Date.now() + 850);

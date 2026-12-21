@@ -240,9 +240,12 @@ function renderBoardDiceTray(isMyTurn) {
   tray.classList.remove("hidden");
 
   const active = getActive();
-  const canRollNow = isMyTurn && state.phase === "PRE_ROLL";
+  const isRollOffTurn = state.phase === "ROLL_OFF" && (state.rollOffPending || []).includes(state.youId);
+  const canRollNow = (isMyTurn && state.phase === "PRE_ROLL") || isRollOffTurn;
   tray.classList.toggle("can-roll", canRollNow);
-  tray.onclick = canRollNow ? requestRollDice : null;
+  tray.onclick = canRollNow
+    ? () => send({ type: state.phase === "ROLL_OFF" ? "ROLL_OFF" : "ROLL_DICE" })
+    : null;
 
   if (canRollNow) {
     stopDiceAnimation();
@@ -370,14 +373,18 @@ function playSound(kind) {
   } catch {}
 }
 
-async function verifyPassword(pwd) {
+async function verifyPassword(pwd, roomCode = "") {
   try {
+    const targetRoom = (roomCode || $("input-room")?.value || "CATAN").trim().toUpperCase();
     const res = await fetch("/api/auth", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: pwd }),
+      body: JSON.stringify({ password: pwd, room: targetRoom }),
     });
     const data = await res.json();
+    if (data.ok && data.inviteToken) {
+      localStorage.setItem(`settlers_invite_${targetRoom}`, data.inviteToken);
+    }
     return !!data.ok;
   } catch {
     return false;
@@ -562,9 +569,10 @@ async function connectToRoom(name, roomCode) {
   $("btn-join").disabled = true;
 
   const token = getOrCreateToken(roomCode);
+  const savedInvite = localStorage.getItem(`settlers_invite_${roomCode}`) || "";
   try {
     const res = await fetch(
-      `/api/room/${encodeURIComponent(roomCode)}/check?token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}`
+      `/api/room/${encodeURIComponent(roomCode)}/check?token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}&invite=${encodeURIComponent(savedInvite)}`
     );
     const data = await res.json();
     if (!data.ok) {
@@ -588,6 +596,7 @@ async function connectToRoom(name, roomCode) {
 
   const url = new URL(location.href);
   url.searchParams.set("room", roomCode);
+  if (savedInvite) url.searchParams.set("invite", savedInvite);
   history.replaceState({}, "", url);
 
   openRoomSocket();
@@ -600,7 +609,8 @@ function openRoomSocket() {
 
   const token = getOrCreateToken(activeRoomCode);
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(activeRoomCode)}/ws?name=${encodeURIComponent(activeRoomName)}&token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}`;
+  const inviteTok = localStorage.getItem(`settlers_invite_${activeRoomCode}`) || "";
+  const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(activeRoomCode)}/ws?name=${encodeURIComponent(activeRoomName)}&token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}&invite=${encodeURIComponent(inviteTok)}`;
 
   ws = new WebSocket(wsUrl);
   ws.onopen = () => {
@@ -666,7 +676,13 @@ window.addEventListener("online", () => {
 (function init() {
   const params = new URLSearchParams(location.search);
   $("input-name").value = localStorage.getItem("catan_name") || "";
-  $("input-room").value = (params.get("room") || randomRoomCode()).toUpperCase();
+  const urlRoom = (params.get("room") || "").toUpperCase();
+  const urlInvite = params.get("invite") || "";
+  $("input-room").value = urlRoom || randomRoomCode();
+  if (urlRoom && urlInvite) {
+    localStorage.setItem(`settlers_invite_${urlRoom}`, urlInvite);
+    showScreen("join-screen");
+  }
 
   // Sound toggle button
   const soundBtn = $("btn-sound");
@@ -681,9 +697,10 @@ window.addEventListener("online", () => {
   $("auth-form").onsubmit = async (e) => {
     e.preventDefault();
     const pwd = $("input-password").value.trim();
+    const targetRoom = ($("input-room").value || "CATAN").trim().toUpperCase();
     $("auth-error").textContent = "";
     $("btn-unlock").disabled = true;
-    const ok = await verifyPassword(pwd);
+    const ok = await verifyPassword(pwd, targetRoom);
     $("btn-unlock").disabled = false;
     if (ok) {
       authPassword = pwd;
@@ -919,6 +936,11 @@ function renderLobbyBoard() {
         <text x="${h.x}" y="${h.y + 8}" text-anchor="middle" fill="${numColor}" font-size="16" font-weight="900">${h.number}</text>
         <text x="${h.x}" y="${h.y + 18}" text-anchor="middle" fill="${numColor}" font-size="7.5" letter-spacing="0.6">${"•".repeat(dots)}</text>
       `;
+    } else if (h.terrain !== "desert" && h.chitLetter) {
+      html += `
+        <circle cx="${h.x}" cy="${h.y + 4}" r="18" fill="#1e293b" stroke="#fde68a" stroke-width="2" />
+        <text x="${h.x}" y="${h.y + 9}" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="900">${escapeHtml(h.chitLetter)}</text>
+      `;
     }
     html += `</g>`;
   }
@@ -962,6 +984,7 @@ function renderGame() {
   $("deck-badge-desktop").textContent = `Deck: ${state.devDeckCount}`;
 
   const phaseNames = {
+    ROLL_OFF: `🎲 Roll-Off (Round ${state.rollOffRound || 1}): ${active.name} to roll`,
     SETUP_SETTLEMENT_1: `${active.name}: Place 1st Settlement`,
     SETUP_ROAD_1: `${active.name}: Place 1st Road`,
     SETUP_SETTLEMENT_2: `${active.name}: Place 2nd Settlement`,
@@ -1107,7 +1130,12 @@ function renderGame() {
 
   // Mobile Primary Button (Roll / End Turn / Waiting)
   const mPrim = $("m-btn-primary");
-  if (isMyTurn && state.phase === "PRE_ROLL") {
+  if (state.phase === "ROLL_OFF" && (state.rollOffPending || []).includes(state.youId)) {
+    mPrim.disabled = false;
+    mPrim.className = "btn-primary m-primary-btn";
+    mPrim.textContent = "🎲 Roll-Off";
+    mPrim.onclick = () => send({ type: "ROLL_OFF" });
+  } else if (isMyTurn && state.phase === "PRE_ROLL") {
     mPrim.disabled = false;
     mPrim.className = "btn-primary m-primary-btn";
     mPrim.textContent = "🎲 Roll";
@@ -1910,12 +1938,13 @@ function openGameOverModal() {
     <h3>🏆 ${escapeHtml(winner?.name || "Player")} Wins!</h3>
     <p class="subtitle">Final Victory Points (including hidden VP cards):</p>
     ${state.players.map((p) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border)"><span>${escapeHtml(p.name)}</span><strong>${p.vpVisible} VP</strong></div>`).join("")}
+    <p class="subtitle" style="margin-top:8px">Single-use room completed — create a new room code for the next match.</p>
     <div class="modal-actions">
-      ${isHost ? '<button class="btn-secondary" id="go-lobby">Lobby</button><button class="btn-primary" id="go-again">Play Again</button>' : '<button class="btn-secondary" id="go-close">Close</button>'}
+      <button class="btn-secondary" id="go-close">View Board</button>
+      <button class="btn-primary" id="go-leave">New Room</button>
     </div>
   `, "gameover");
-  if ($("go-lobby")) $("go-lobby").onclick = () => { closeModal(); send({ type: "BACK_TO_LOBBY" }); };
-  if ($("go-again")) $("go-again").onclick = () => { closeModal(); send({ type: "START_GAME" }); };
+  if ($("go-leave")) $("go-leave").onclick = leaveCurrentRoom;
   if ($("go-close")) $("go-close").onclick = () => { gameOverDismissed = true; closeModal(); };
 }
 
