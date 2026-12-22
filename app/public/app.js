@@ -56,10 +56,80 @@ const RES_SVG = {
 };
 
 // Unique-per-SVG Gradient & Photo Pattern Defs (Zero duplicate IDs, zero SVG <filter> bugs)
-function getHexPatternsDefs(prefix) {
+function isPortraitMobileBoard() {
+  return window.innerWidth <= 1024 && window.innerHeight > window.innerWidth;
+}
+
+function boardPt(x, y, portrait) {
+  return portrait ? { x: -y, y: x } : { x, y };
+}
+
+function getSnugPortPos(board, port) {
+  const v1 = board.vertices[port.v1];
+  const v2 = board.vertices[port.v2];
+  const mx = (v1.x + v2.x) / 2;
+  const my = (v1.y + v2.y) / 2;
+  const sharedHexId = v1.hexIds.find((id) => v2.hexIds.includes(id));
+  const ownerHex = sharedHexId !== undefined ? board.hexes[sharedHexId] : null;
+  const nxRaw = ownerHex ? (mx - ownerHex.x) : mx;
+  const nyRaw = ownerHex ? (my - ownerHex.y) : my;
+  const nLen = Math.hypot(nxRaw, nyRaw) || 1;
+  return {
+    x: +(mx + (nxRaw / nLen) * 23).toFixed(2),
+    y: +(my + (nyRaw / nLen) * 23).toFixed(2),
+  };
+}
+
+function renderStreetSvg(x1, y1, x2, y2, color) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const ix1 = (x1 + dx * 0.16).toFixed(1);
+  const iy1 = (y1 + dy * 0.16).toFixed(1);
+  const ix2 = (x2 - dx * 0.16).toFixed(1);
+  const iy2 = (y2 - dy * 0.16).toFixed(1);
+  return `<g class="street-group">
+    <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#0b1324" stroke-width="14" stroke-linecap="round" />
+    <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(248,250,252,0.72)" stroke-width="10.5" stroke-linecap="round" />
+    <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="8" stroke-linecap="round" />
+    <line x1="${ix1}" y1="${iy1}" x2="${ix2}" y2="${iy2}" stroke="#ffffff" stroke-width="2" stroke-dasharray="5 4.5" stroke-linecap="butt" opacity="0.95" />
+  </g>`;
+}
+
+function renderHomePieceSvg(vx, vy, color, ownerName) {
+  return `<g class="piece-group" transform="translate(${vx.toFixed(1)},${vy.toFixed(1)})">
+    <title>${escapeHtml(ownerName)}'s Home (Settlement)</title>
+    <rect x="4.5" y="-14" width="4.2" height="8" rx="0.8" fill="${color}" stroke="#ffffff" stroke-width="1.4" />
+    <rect x="-11" y="-2" width="22" height="14.5" rx="1.8" fill="${color}" stroke="#ffffff" stroke-width="2" />
+    <polygon points="0,-17 14.5,-1.5 -14.5,-1.5" fill="${color}" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" />
+    <polygon points="0,-14.8 11.8,-2.6 -11.8,-2.6" fill="rgba(0,0,0,0.2)" />
+    <rect x="-3" y="3.8" width="6" height="8.7" rx="1.2" fill="#0f172a" stroke="#fde68a" stroke-width="1.1" />
+    <rect x="-8.5" y="1.8" width="3.6" height="3.6" rx="0.6" fill="#fef08a" />
+    <rect x="4.9" y="1.8" width="3.6" height="3.6" rx="0.6" fill="#fef08a" />
+  </g>`;
+}
+
+function renderCityPieceSvg(vx, vy, color, ownerName) {
+  return `<g class="piece-group" transform="translate(${vx.toFixed(1)},${vy.toFixed(1)})">
+    <title>${escapeHtml(ownerName)}'s City (2x yield)</title>
+    <rect x="-15.5" y="-4" width="10.5" height="18" rx="1.5" fill="${color}" stroke="#fde047" stroke-width="2" />
+    <rect x="-14" y="-2.5" width="7.5" height="15" fill="rgba(0,0,0,0.18)" />
+    <rect x="5" y="-6.5" width="10.5" height="20.5" rx="1.5" fill="${color}" stroke="#fde047" stroke-width="2" />
+    <rect x="6.5" y="-5" width="7.5" height="17.5" fill="rgba(0,0,0,0.18)" />
+    <path d="M-7.5,14 L-7.5,-17.5 L-3.8,-17.5 L-3.8,-14 L-1.6,-14 L-1.6,-17.5 L1.6,-17.5 L1.6,-14 L3.8,-14 L3.8,-17.5 L7.5,-17.5 L7.5,14 Z" fill="${color}" stroke="#fde047" stroke-width="2" stroke-linejoin="round" />
+    <path d="M-3.5,14 L-3.5,6.2 A3.5,3.5 0 0,1 3.5,6.2 L3.5,14 Z" fill="#0f172a" stroke="#fde047" stroke-width="1.1" />
+    <rect x="-4.4" y="-10" width="3.2" height="4.2" rx="0.6" fill="#fef08a" />
+    <rect x="1.2" y="-10" width="3.2" height="4.2" rx="0.6" fill="#fef08a" />
+    <rect x="-12.4" y="1" width="3.4" height="4" rx="0.6" fill="#fef08a" />
+    <rect x="8.8" y="-1.2" width="3.4" height="4" rx="0.6" fill="#fef08a" />
+  </g>`;
+}
+
+function getHexPatternsDefs(prefix, isPortrait = false) {
+  const imgW = isPortrait ? 122 : 106;
+  const imgH = isPortrait ? 106 : 122;
   const photoDefs = Object.entries(CUSTOM_PHOTOS).map(([t, src]) =>
     `<pattern id="${prefix}-photo-${t}" patternUnits="objectBoundingBox" width="1" height="1">
-      <image href="${src}" x="0" y="0" width="106" height="122" preserveAspectRatio="xMidYMid slice" />
+      <image href="${src}" x="0" y="0" width="${imgW}" height="${imgH}" preserveAspectRatio="xMidYMid slice" />
     </pattern>`
   ).join("");
   return `<defs>
@@ -136,12 +206,12 @@ function hexIllustration(terrain, x, y) {
 
 // Bundled real-world photos in /images/{terrain}.jpg
 const CUSTOM_PHOTOS = {
-  wood: "/images/wood.jpg?v=14",
-  brick: "/images/brick.jpg?v=14",
-  sheep: "/images/sheep.jpg?v=14",
-  wheat: "/images/wheat.jpg?v=14",
-  ore: "/images/ore.jpg?v=14",
-  desert: "/images/desert.jpg?v=14",
+  wood: "/images/wood.jpg?v=15",
+  brick: "/images/brick.jpg?v=15",
+  sheep: "/images/sheep.jpg?v=15",
+  wheat: "/images/wheat.jpg?v=15",
+  ore: "/images/ore.jpg?v=15",
+  desert: "/images/desert.jpg?v=15",
 };
 
 let quickChatMode = "Need"; // "Need" | "Have"
@@ -683,6 +753,18 @@ window.addEventListener("online", () => {
   }
 });
 
+let lastBoardPortraitMode = isPortraitMobileBoard();
+window.addEventListener("resize", () => {
+  const nowPortrait = isPortraitMobileBoard();
+  if (nowPortrait !== lastBoardPortraitMode) {
+    lastBoardPortraitMode = nowPortrait;
+    if (state) {
+      if (state.phase === "LOBBY") renderLobbyBoard();
+      else renderBoard(getActive()?.id === state.youId);
+    }
+  }
+});
+
 // --- Initialization ---
 (function init() {
   const params = new URLSearchParams(location.search);
@@ -911,32 +993,39 @@ function renderLobbyBoard() {
     $("lobby-board-hint").textContent = `Tap any 2 hexes to swap ${lobbySwapMode === "tiles" ? "their tiles" : "their numbers"}, or Shuffle.`;
   }
 
-  const R = 60;
-  let html = getHexPatternsDefs("lobby");
+  const portrait = isPortraitMobileBoard();
+  svg.setAttribute("viewBox", portrait ? "-268 -270 536 544" : "-272 -270 544 540");
 
-  // Ports
+  const R = 60;
+  let html = getHexPatternsDefs("lobby", portrait);
+
+  // Snug Coastal Ports
   for (const p of board.ports) {
-    const v1 = board.vertices[p.v1];
-    const v2 = board.vertices[p.v2];
+    const v1 = boardPt(board.vertices[p.v1].x, board.vertices[p.v1].y, portrait);
+    const v2 = boardPt(board.vertices[p.v2].x, board.vertices[p.v2].y, portrait);
+    const rawPort = getSnugPortPos(board, p);
+    const pp = boardPt(rawPort.x, rawPort.y, portrait);
     const label = p.type === "3:1" ? "3:1" : "2:1";
     const sub = p.type === "3:1" ? "ANY" : p.type.slice(0, 3).toUpperCase();
     html += `
-      <line x1="${p.x}" y1="${p.y}" x2="${v1.x}" y2="${v1.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
-      <line x1="${p.x}" y1="${p.y}" x2="${v2.x}" y2="${v2.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
-      <circle cx="${p.x}" cy="${p.y}" r="20" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
-      <text x="${p.x}" y="${p.y - 1}" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="800">${label}</text>
-      <text x="${p.x}" y="${p.y + 10}" text-anchor="middle" fill="#cbd5e1" font-size="8" font-weight="700">${sub}</text>
+      <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v1.x.toFixed(1)}" y2="${v1.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
+      <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v2.x.toFixed(1)}" y2="${v2.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
+      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="17" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+      <text x="${pp.x.toFixed(1)}" y="${(pp.y - 1).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="900">${label}</text>
+      <text x="${pp.x.toFixed(1)}" y="${(pp.y + 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="800">${sub}</text>
     `;
   }
 
-  // 3D Extruded Hexes
+  // 3D Extruded Hexes (upright text in both standard and portrait orientations)
   for (const h of board.hexes) {
+    const hc = boardPt(h.x, h.y, portrait);
     const pts = [];
     const basePts = [];
     for (let k = 0; k < 6; k++) {
       const a = (Math.PI / 180) * (60 * k + 30);
-      pts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a)).toFixed(1)}`);
-      basePts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a) + 7).toFixed(1)}`);
+      const cp = boardPt(h.x + R * Math.cos(a), h.y + R * Math.sin(a), portrait);
+      pts.push(`${cp.x.toFixed(1)},${cp.y.toFixed(1)}`);
+      basePts.push(`${cp.x.toFixed(1)},${(cp.y + 7).toFixed(1)}`);
     }
     const isSel = h.id === lobbySelectedHexId;
     const isDisabledNum = lobbySwapMode === "numbers" && h.terrain === "desert";
@@ -950,20 +1039,20 @@ function renderLobbyBoard() {
     html += `<g class="hex-group ${cls}" ${dataAttr}>
       <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
       <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "lobby-photo-" : "lobby-grad-"}${h.terrain})" stroke="${isSel ? "#fde047" : "#f8fafc"}" stroke-width="${isSel ? "5" : "2.5"}" />
-      <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.75)" />
-      <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
+      <rect x="${(hc.x - 28).toFixed(1)}" y="${(hc.y - 38.5).toFixed(1)}" width="56" height="15" rx="7.5" fill="rgba(11,19,36,0.8)" />
+      <text x="${hc.x.toFixed(1)}" y="${(hc.y - 27.8).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="900" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
     `;
     if (h.number) {
       const dots = 6 - Math.abs(7 - h.number);
       html += `
-        <circle cx="${h.x}" cy="${h.y + 4}" r="19" fill="#fef3c7" stroke="#78350f" stroke-width="2" />
-        <text x="${h.x}" y="${h.y + 8}" text-anchor="middle" fill="${numColor}" font-size="16" font-weight="900">${h.number}</text>
-        <text x="${h.x}" y="${h.y + 18}" text-anchor="middle" fill="${numColor}" font-size="7.5" letter-spacing="0.6">${"•".repeat(dots)}</text>
+        <circle cx="${hc.x.toFixed(1)}" cy="${(hc.y + 8).toFixed(1)}" r="23" fill="#fef3c7" stroke="#78350f" stroke-width="2.2" />
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 13).toFixed(1)}" text-anchor="middle" fill="${numColor}" font-size="21" font-weight="900">${h.number}</text>
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 24.5).toFixed(1)}" text-anchor="middle" fill="${numColor}" font-size="9" letter-spacing="0.8">${"•".repeat(dots)}</text>
       `;
     } else if (h.terrain !== "desert" && h.chitLetter) {
       html += `
-        <circle cx="${h.x}" cy="${h.y + 4}" r="18" fill="#1e293b" stroke="#fde68a" stroke-width="2" />
-        <text x="${h.x}" y="${h.y + 9}" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="900">${escapeHtml(h.chitLetter)}</text>
+        <circle cx="${hc.x.toFixed(1)}" cy="${(hc.y + 8).toFixed(1)}" r="22" fill="#1e293b" stroke="#fde68a" stroke-width="2.2" />
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 14.5).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="19" font-weight="900">${escapeHtml(h.chitLetter)}</text>
       `;
     }
     html += `</g>`;
@@ -1689,34 +1778,43 @@ function renderBoard(isMyTurn) {
   const board = state.board;
   if (!board) return;
 
-  const R = 60;
-  let html = getHexPatternsDefs("game");
+  const portrait = isPortraitMobileBoard();
+  svg.setAttribute("viewBox", portrait ? "-268 -270 536 544" : "-272 -270 544 540");
 
-  // 1. Ports (Cleanly positioned in the ocean)
+  const R = 60;
+  let html = getHexPatternsDefs("game", portrait);
+
+  // 1. Snug Coastal Ports (Pulled close to shore so the island fills the phone screen)
   for (const p of board.ports) {
-    const v1 = board.vertices[p.v1];
-    const v2 = board.vertices[p.v2];
-    const label = p.type === "3:1" ? "3:1" : `2:1`;
+    const v1 = boardPt(board.vertices[p.v1].x, board.vertices[p.v1].y, portrait);
+    const v2 = boardPt(board.vertices[p.v2].x, board.vertices[p.v2].y, portrait);
+    const rawPort = getSnugPortPos(board, p);
+    const pp = boardPt(rawPort.x, rawPort.y, portrait);
+    const label = p.type === "3:1" ? "3:1" : "2:1";
     const sub = p.type === "3:1" ? "ANY" : p.type.slice(0, 3).toUpperCase();
     html += `
-      <line x1="${p.x}" y1="${p.y}" x2="${v1.x}" y2="${v1.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
-      <line x1="${p.x}" y1="${p.y}" x2="${v2.x}" y2="${v2.y}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.8" />
-      <circle cx="${p.x}" cy="${p.y}" r="20" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
-      <text x="${p.x}" y="${p.y - 1}" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="800">${label}</text>
-      <text x="${p.x}" y="${p.y + 10}" text-anchor="middle" fill="#cbd5e1" font-size="8" font-weight="700">${sub}</text>
+      <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v1.x.toFixed(1)}" y2="${v1.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
+      <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v2.x.toFixed(1)}" y2="${v2.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
+      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="17" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+      <text x="${pp.x.toFixed(1)}" y="${(pp.y - 1).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="900">${label}</text>
+      <text x="${pp.x.toFixed(1)}" y="${(pp.y + 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="800">${sub}</text>
     `;
   }
 
-  // 2. Illustrated Hexes (+ Production Glow)
+  // 2. Illustrated Hexes (+ Production Glow, enlarged upright numbers & labels)
   const canMoveRobber = isMyTurn && state.phase === "MOVE_ROBBER";
   const prod = state.lastProduction;
   const isFreshProd = prod && prod.id !== lastProdAnimId;
   const prodHexSet = new Set(prod?.hexIds || []);
   for (const h of board.hexes) {
+    const hc = boardPt(h.x, h.y, portrait);
     const pts = [];
+    const basePts = [];
     for (let k = 0; k < 6; k++) {
       const a = (Math.PI / 180) * (60 * k + 30);
-      pts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a)).toFixed(1)}`);
+      const cp = boardPt(h.x + R * Math.cos(a), h.y + R * Math.sin(a), portrait);
+      pts.push(`${cp.x.toFixed(1)},${cp.y.toFixed(1)}`);
+      basePts.push(`${cp.x.toFixed(1)},${(cp.y + 7).toFixed(1)}`);
     }
     const isRobber = h.id === board.robberHexId;
     const classes = ["hex-group"];
@@ -1726,34 +1824,29 @@ function renderBoard(isMyTurn) {
     const dataAttr = canMoveRobber && !isRobber ? `data-hex="${h.id}"` : "";
     const numColor = h.number === 6 || h.number === 8 ? "#dc2626" : "#0f172a";
 
-    const basePts = [];
-    for (let k = 0; k < 6; k++) {
-      const a = (Math.PI / 180) * (60 * k + 30);
-      basePts.push(`${(h.x + R * Math.cos(a)).toFixed(1)},${(h.y + R * Math.sin(a) + 7).toFixed(1)}`);
-    }
     html += `<g ${clsAttr} ${dataAttr}>
       <polygon points="${basePts.join(" ")}" fill="#1e293b" stroke="#0f172a" stroke-width="1.5" />
       <polygon points="${pts.join(" ")}" fill="url(#${CUSTOM_PHOTOS[h.terrain] ? "game-photo-" : "game-grad-"}${h.terrain})" stroke="#f8fafc" stroke-width="2.5" />
-      ${CUSTOM_PHOTOS[h.terrain] ? "" : hexIllustration(h.terrain, h.x, h.y)}
-      <rect x="${h.x - 24}" y="${h.y - 36}" width="48" height="13" rx="6" fill="rgba(11,19,36,0.72)" />
-      <text x="${h.x}" y="${h.y - 26.5}" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="800" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
+      ${CUSTOM_PHOTOS[h.terrain] ? "" : hexIllustration(h.terrain, hc.x, hc.y)}
+      <rect x="${(hc.x - 28).toFixed(1)}" y="${(hc.y - 38.5).toFixed(1)}" width="56" height="15" rx="7.5" fill="rgba(11,19,36,0.8)" />
+      <text x="${hc.x.toFixed(1)}" y="${(hc.y - 27.8).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="900" letter-spacing="0.5">${h.terrain.toUpperCase()}</text>
     `;
     if (h.number) {
       const dots = 6 - Math.abs(7 - h.number);
       html += `
-        <circle cx="${h.x}" cy="${h.y + 4}" r="19" fill="#fef3c7" stroke="#78350f" stroke-width="2" />
-        <text x="${h.x}" y="${h.y + 8}" text-anchor="middle" fill="${numColor}" font-size="16" font-weight="900">${h.number}</text>
-        <text x="${h.x}" y="${h.y + 18}" text-anchor="middle" fill="${numColor}" font-size="7.5" letter-spacing="0.6">${"•".repeat(dots)}</text>
+        <circle cx="${hc.x.toFixed(1)}" cy="${(hc.y + 8).toFixed(1)}" r="23" fill="#fef3c7" stroke="#78350f" stroke-width="2.2" />
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 13).toFixed(1)}" text-anchor="middle" fill="${numColor}" font-size="21" font-weight="900">${h.number}</text>
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 24.5).toFixed(1)}" text-anchor="middle" fill="${numColor}" font-size="9" letter-spacing="0.8">${"•".repeat(dots)}</text>
       `;
     } else if (h.terrain !== "desert" && h.chitLetter) {
       html += `
-        <circle cx="${h.x}" cy="${h.y + 4}" r="18" fill="#1e293b" stroke="#fde68a" stroke-width="2" />
-        <text x="${h.x}" y="${h.y + 9}" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="900">${escapeHtml(h.chitLetter)}</text>
+        <circle cx="${hc.x.toFixed(1)}" cy="${(hc.y + 8).toFixed(1)}" r="22" fill="#1e293b" stroke="#fde68a" stroke-width="2.2" />
+        <text x="${hc.x.toFixed(1)}" y="${(hc.y + 14.5).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="19" font-weight="900">${escapeHtml(h.chitLetter)}</text>
       `;
     }
     if (isRobber) {
       html += `
-        <g transform="translate(${h.x + 25},${h.y + 22})">
+        <g transform="translate(${(hc.x + 26).toFixed(1)},${(hc.y + 18).toFixed(1)})">
           <title>Robber — Blocks resource production on this hex!</title>
           <circle cx="0" cy="0" r="14" fill="#0f172a" stroke="#ef4444" stroke-width="2.5" />
           <circle cx="0" cy="-3.5" r="4" fill="#f87171" />
@@ -1764,19 +1857,16 @@ function renderBoard(isMyTurn) {
     html += `</g>`;
   }
 
-  // 3. Built Roads
+  // 3. Built Streets (Paved roadbed + player color + white dashed lane markings)
   for (const e of board.edges) {
     if (!e.road) continue;
-    const v1 = board.vertices[e.v1];
-    const v2 = board.vertices[e.v2];
+    const v1 = boardPt(board.vertices[e.v1].x, board.vertices[e.v1].y, portrait);
+    const v2 = boardPt(board.vertices[e.v2].x, board.vertices[e.v2].y, portrait);
     const owner = state.players.find((p) => p.id === e.road.playerId);
-    html += `
-      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="#0f172a" stroke-width="11" stroke-linecap="round" />
-      <line x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" stroke="${owner.color}" stroke-width="6.5" stroke-linecap="round" />
-    `;
+    html += renderStreetSvg(v1.x, v1.y, v2.x, v2.y, owner.color);
   }
 
-  // 4. Clickable Road Targets
+  // 4. Clickable Street Targets
   const showRoadTargets =
     isMyTurn &&
     (state.phase === "SETUP_ROAD_1" ||
@@ -1788,34 +1878,25 @@ function renderBoard(isMyTurn) {
     const isSetup = state.phase === "SETUP_ROAD_1" || state.phase === "SETUP_ROAD_2";
     for (const e of board.edges) {
       if (!clientEdgeLegal(e, state.youId, isSetup ? state.lastSetupVertexId : null)) continue;
-      const v1 = board.vertices[e.v1];
-      const v2 = board.vertices[e.v2];
-      html += `<line class="edge-target" data-edge="${e.id}" x1="${v1.x}" y1="${v1.y}" x2="${v2.x}" y2="${v2.y}" />`;
+      const v1 = boardPt(board.vertices[e.v1].x, board.vertices[e.v1].y, portrait);
+      const v2 = boardPt(board.vertices[e.v2].x, board.vertices[e.v2].y, portrait);
+      html += `<line class="edge-target" data-edge="${e.id}" x1="${v1.x.toFixed(1)}" y1="${v1.y.toFixed(1)}" x2="${v2.x.toFixed(1)}" y2="${v2.y.toFixed(1)}" />`;
     }
   }
 
-  // 5. Built Settlements & Cities (with clear Player Initials & Tooltip)
+  // 5. Built Homes (Settlements) & Multi-Tower Cities (Pure illustrated silhouettes)
   for (const v of board.vertices) {
     if (!v.building) continue;
     const owner = state.players.find((p) => p.id === v.building.playerId);
-    const initials = getPlayerInitials(owner.name);
+    const vp = boardPt(v.x, v.y, portrait);
     if (v.building.type === "settlement") {
-      html += `<g class="piece-group">
-        <title>${escapeHtml(owner.name)}'s Settlement</title>
-        <polygon points="${v.x},${v.y - 14} ${v.x + 13},${v.y - 2} ${v.x + 13},${v.y + 12} ${v.x - 13},${v.y + 12} ${v.x - 13},${v.y - 2}" fill="${owner.color}" stroke="#ffffff" stroke-width="2" />
-        <text x="${v.x}" y="${v.y + 7}" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="900" style="text-shadow:0 1px 2px #000">${initials}</text>
-      </g>`;
+      html += renderHomePieceSvg(vp.x, vp.y, owner.color, owner.name);
     } else {
-      html += `<g class="piece-group">
-        <title>${escapeHtml(owner.name)}'s City (2x yield)</title>
-        <rect x="${v.x - 15}" y="${v.y - 14}" width="30" height="28" rx="6" fill="${owner.color}" stroke="#fde047" stroke-width="2.5" />
-        <text x="${v.x}" y="${v.y - 2}" text-anchor="middle" fill="#fde047" font-size="8" font-weight="900">CITY</text>
-        <text x="${v.x}" y="${v.y + 10}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="900">${initials}</text>
-      </g>`;
+      html += renderCityPieceSvg(vp.x, vp.y, owner.color, owner.name);
     }
   }
 
-  // 6. Clickable Settlement / City Targets
+  // 6. Clickable Home / City Targets
   const showSettlementTargets =
     isMyTurn &&
     (state.phase === "SETUP_SETTLEMENT_1" ||
@@ -1826,14 +1907,16 @@ function renderBoard(isMyTurn) {
     const isSetup = state.phase === "SETUP_SETTLEMENT_1" || state.phase === "SETUP_SETTLEMENT_2";
     for (const v of board.vertices) {
       if (!clientVertexLegal(v, state.youId, isSetup)) continue;
-      html += `<circle class="node-target" data-vertex="${v.id}" cx="${v.x}" cy="${v.y}" r="11" />`;
+      const vp = boardPt(v.x, v.y, portrait);
+      html += `<circle class="node-target" data-vertex="${v.id}" cx="${vp.x.toFixed(1)}" cy="${vp.y.toFixed(1)}" r="12" />`;
     }
   }
 
   if (isMyTurn && state.phase === "MAIN" && buildMode === "city") {
     for (const v of board.vertices) {
       if (v.building?.playerId === state.youId && v.building.type === "settlement") {
-        html += `<circle class="node-target" data-city="${v.id}" cx="${v.x}" cy="${v.y}" r="15" />`;
+        const vp = boardPt(v.x, v.y, portrait);
+        html += `<circle class="node-target" data-city="${v.id}" cx="${vp.x.toFixed(1)}" cy="${vp.y.toFixed(1)}" r="16" />`;
       }
     }
   }
@@ -1849,12 +1932,13 @@ function renderBoard(isMyTurn) {
     for (const [hexId, list] of byHex.entries()) {
       const h = board.hexes[hexId];
       if (!h) continue;
+      const hc = boardPt(h.x, h.y, portrait);
       list.forEach((item, idx) => {
-        const ox = h.x + (idx - (list.length - 1) / 2) * 28;
-        const oy = h.y - 10;
+        const ox = hc.x + (idx - (list.length - 1) / 2) * 28;
+        const oy = hc.y - 10;
         html += `<g class="prod-popup">
-          <rect x="${ox - 16}" y="${oy - 12}" width="32" height="20" rx="10" fill="${item.color}" stroke="#fde047" stroke-width="2" />
-          <text x="${ox}" y="${oy + 2}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="900">+${item.amount}</text>
+          <rect x="${(ox - 16).toFixed(1)}" y="${(oy - 12).toFixed(1)}" width="32" height="20" rx="10" fill="${item.color}" stroke="#fde047" stroke-width="2" />
+          <text x="${ox.toFixed(1)}" y="${(oy + 2).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="900">+${item.amount}</text>
         </g>`;
       });
     }

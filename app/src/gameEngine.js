@@ -238,15 +238,13 @@ export function generateBoard() {
     const mx = (v1.x + v2.x) / 2;
     const my = (v1.y + v2.y) / 2;
 
-    const rLen = Math.hypot(mx, my) || 1;
-    let dist = 42;
-    let px = mx + (mx / rLen) * dist;
-    let py = my + (my / rLen) * dist;
-    while (hexes.some((h) => Math.hypot(px - h.x, py - h.y) < R + 24) && dist < 90) {
-      dist += 6;
-      px = mx + (mx / rLen) * dist;
-      py = my + (my / rLen) * dist;
-    }
+    const ownerHex = hexes[edge.hexIds[0]];
+    const nxRaw = ownerHex ? (mx - ownerHex.x) : mx;
+    const nyRaw = ownerHex ? (my - ownerHex.y) : my;
+    const nLen = Math.hypot(nxRaw, nyRaw) || 1;
+    const dist = 23;
+    const px = mx + (nxRaw / nLen) * dist;
+    const py = my + (nyRaw / nLen) * dist;
 
     v1.port = type;
     v2.port = type;
