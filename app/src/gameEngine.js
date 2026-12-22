@@ -242,7 +242,7 @@ export function generateBoard() {
     const nxRaw = ownerHex ? (mx - ownerHex.x) : mx;
     const nyRaw = ownerHex ? (my - ownerHex.y) : my;
     const nLen = Math.hypot(nxRaw, nyRaw) || 1;
-    const dist = 23;
+    const dist = 31;
     const px = mx + (nxRaw / nLen) * dist;
     const py = my + (nyRaw / nLen) * dist;
 
