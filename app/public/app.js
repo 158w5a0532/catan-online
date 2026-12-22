@@ -136,12 +136,12 @@ function hexIllustration(terrain, x, y) {
 
 // Bundled real-world photos in /images/{terrain}.jpg
 const CUSTOM_PHOTOS = {
-  wood: "/images/wood.jpg?v=13",
-  brick: "/images/brick.jpg?v=13",
-  sheep: "/images/sheep.jpg?v=13",
-  wheat: "/images/wheat.jpg?v=13",
-  ore: "/images/ore.jpg?v=13",
-  desert: "/images/desert.jpg?v=13",
+  wood: "/images/wood.jpg?v=14",
+  brick: "/images/brick.jpg?v=14",
+  sheep: "/images/sheep.jpg?v=14",
+  wheat: "/images/wheat.jpg?v=14",
+  ore: "/images/ore.jpg?v=14",
+  desert: "/images/desert.jpg?v=14",
 };
 
 let quickChatMode = "Need"; // "Need" | "Have"
@@ -362,6 +362,14 @@ function playSound(kind) {
       gain.gain.setValueAtTime(0.07, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       osc.start(now); osc.stop(now + 0.13);
+    } else if (kind === "yourTurn") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.11);
+      osc.frequency.setValueAtTime(783.99, now + 0.22);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now); osc.stop(now + 0.43);
     } else if (kind === "alert") {
       osc.type = "sawtooth";
       osc.frequency.setValueAtTime(340, now);
@@ -508,6 +516,9 @@ let discardModalOpen = false;
 let stealModalOpen = false;
 let activeModalType = null;
 let lastSeenChatCount = 0;
+let acknowledgedTurnKey = "";
+let notifiedTurnKey = "";
+let lastSeenActivityId = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -760,6 +771,13 @@ window.addEventListener("online", () => {
   $("btn-close-sheet").onclick = closeBottomSheet;
   $("sheet-backdrop").onclick = closeBottomSheet;
 
+  $("btn-turn-alert-ok").onclick = () => {
+    if (state) {
+      acknowledgedTurnKey = `PRE_ROLL:${state.turnNumber}`;
+    }
+    $("turn-alert-backdrop").classList.add("hidden");
+  };
+
   // Desktop left sidebar Chat / Log tabs
   document.querySelectorAll("[data-left-tab]").forEach((btn) => {
     btn.onclick = () => {
@@ -804,6 +822,12 @@ function resetClientMatchState() {
   gainedResources.clear();
   lastDiceRollKey = null;
   lastProdAnimId = null;
+  acknowledgedTurnKey = "";
+  notifiedTurnKey = "";
+  lastSeenActivityId = null;
+  $("turn-alert-backdrop")?.classList.add("hidden");
+  const af = $("activity-feed-banners");
+  if (af) af.innerHTML = "";
 }
 
 function render() {
@@ -1194,7 +1218,84 @@ function renderGame() {
     openGameOverModal();
   }
 
+  updateTurnAlert(me, isMyTurn);
+  updateActivityBanners();
   renderBoard(isMyTurn);
+}
+
+function updateTurnAlert(me, isMyTurn) {
+  const backdrop = $("turn-alert-backdrop");
+  if (!backdrop || !state) return;
+
+  const shouldAlert = isMyTurn && state.phase === "PRE_ROLL";
+  if (!shouldAlert) {
+    backdrop.classList.add("hidden");
+    return;
+  }
+
+  const turnKey = `PRE_ROLL:${state.turnNumber}`;
+  if (acknowledgedTurnKey === turnKey) {
+    backdrop.classList.add("hidden");
+    return;
+  }
+
+  const hasPlayableKnight = !me.devCardPlayedThisTurn &&
+    (me.devCards || []).some((c) => c.type === "knight" && c.boughtTurn < state.turnNumber);
+
+  $("turn-alert-title").textContent = "It's Your Turn!";
+  $("turn-alert-msg").textContent = "Your turn to roll the dice.";
+  const sub = $("turn-alert-sub");
+  if (hasPlayableKnight) {
+    sub.textContent = "Tip: You can also play a Knight card before rolling.";
+    sub.classList.remove("hidden");
+  } else {
+    sub.classList.add("hidden");
+  }
+
+  backdrop.classList.remove("hidden");
+
+  if (notifiedTurnKey !== turnKey) {
+    notifiedTurnKey = turnKey;
+    playSound("yourTurn");
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch {}
+  }
+}
+
+function showActivityBanner(ev) {
+  const stack = $("activity-feed-banners");
+  if (!stack) return;
+  const pill = document.createElement("div");
+  pill.className = "activity-pill";
+  pill.style.borderLeftColor = ev.color || "#f59e0b";
+  pill.innerHTML = `
+    <span class="activity-dot" style="background:${ev.color || "#f59e0b"}"></span>
+    <span class="activity-icon">${ev.icon || "📣"}</span>
+    <span class="activity-text">${escapeHtml(ev.text)}</span>
+  `;
+  stack.appendChild(pill);
+  while (stack.children.length > 2) {
+    stack.removeChild(stack.firstChild);
+  }
+  setTimeout(() => {
+    pill.classList.add("fade-out");
+    setTimeout(() => pill.remove(), 350);
+  }, 4500);
+}
+
+function updateActivityBanners() {
+  const feed = state?.activityFeed || [];
+  if (lastSeenActivityId === null) {
+    // First sync on join/reconnect: baseline to latest event without replaying history
+    lastSeenActivityId = feed.length > 0 ? feed[feed.length - 1].id : 0;
+    return;
+  }
+  const fresh = feed.filter((ev) => ev.id > lastSeenActivityId);
+  if (fresh.length === 0) return;
+  lastSeenActivityId = fresh[fresh.length - 1].id;
+  // Cap burst display to the latest 2 events
+  for (const ev of fresh.slice(-2)) {
+    showActivityBanner(ev);
+  }
 }
 
 
@@ -1231,7 +1332,7 @@ function renderSpecialCardsHtml() {
 
 function costChipsHtml(cost) {
   return Object.entries(cost)
-    .map(([r, amt]) => `<span class="mini-res-chip bg-${r}">${amt > 1 ? amt : ""}${renderResArt(r)}</span>`)
+    .map(([r, amt]) => `<span class="mini-res-chip bg-${r}">${renderResArt(r)}<span class="mrc-text">${amt} ${RES_LABELS[r]}</span></span>`)
     .join("");
 }
 
@@ -1246,12 +1347,12 @@ function renderBuildRecipesHtml(me, inMain) {
     const aff = inMain && canAffordClient(me.resources, it.cost) && (it.key !== "devCard" || state.devDeckCount > 0);
     const sel = buildMode === it.key;
     return `<button class="recipe-btn ${aff ? "affordable" : ""} ${sel ? "selected" : ""}" data-build="${it.key}" ${!aff ? "disabled" : ""}>
-      <div class="recipe-left">
-        <span class="recipe-icon">${it.icon}</span>
-        <div>
+      <div class="recipe-top">
+        <div class="recipe-left">
+          <span class="recipe-icon">${it.icon}</span>
           <span class="recipe-name">${it.name}</span>
-          <span class="recipe-vp">${it.vp}</span>
         </div>
+        <span class="recipe-vp">${it.vp}</span>
       </div>
       <div class="cost-icons">${costChipsHtml(it.cost)}</div>
     </button>`;
@@ -1830,14 +1931,27 @@ function closeModal(force = false) {
 }
 
 function openCostsGuideModal() {
+  const guideRows = [
+    { icon: "🛤️", name: "Road", vp: "0 VP • 5+ = Longest Road", cost: COSTS.road },
+    { icon: "🏠", name: "Settlement", vp: "1 VP • 1x yield", cost: COSTS.settlement },
+    { icon: "🏰", name: "City", vp: "2 VP • 2x yield", cost: COSTS.city },
+    { icon: "🃏", name: "Development Card", vp: "Knight, VP, or Progress", cost: COSTS.devCard },
+  ];
+  const rowsHtml = guideRows.map((row) => `
+    <div class="recipe-btn guide-recipe-card">
+      <div class="recipe-top">
+        <div class="recipe-left">
+          <span class="recipe-icon">${row.icon}</span>
+          <span class="recipe-name">${row.name}</span>
+        </div>
+        <span class="recipe-vp">${row.vp}</span>
+      </div>
+      <div class="cost-icons">${costChipsHtml(row.cost)}</div>
+    </div>
+  `).join("");
   openModal(`
     <h3>📖 Building Costs & Special Cards</h3>
-    <div class="build-recipe-grid" style="margin-bottom:14px">
-      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🛤️</span><div><span class="recipe-name">Road</span><span class="recipe-vp">0 VP (5+ = Longest Road)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.road)}</div></div>
-      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🏠</span><div><span class="recipe-name">Settlement</span><span class="recipe-vp">1 VP (1x resource yield)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.settlement)}</div></div>
-      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🏰</span><div><span class="recipe-name">City</span><span class="recipe-vp">2 VP (2x resource yield)</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.city)}</div></div>
-      <div class="recipe-btn"><div class="recipe-left"><span class="recipe-icon">🃏</span><div><span class="recipe-name">Development Card</span><span class="recipe-vp">Knight, VP, or Progress</span></div></div><div class="cost-icons">${costChipsHtml(COSTS.devCard)}</div></div>
-    </div>
+    <div class="build-recipe-grid" style="margin-bottom:14px">${rowsHtml}</div>
     <div class="special-cards-row" style="margin-bottom:12px">${renderSpecialCardsHtml()}</div>
     <div class="modal-actions"><button class="btn-primary" id="m-guide-close">Got it</button></div>
   `, "guide");

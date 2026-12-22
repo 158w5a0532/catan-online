@@ -319,12 +319,29 @@ export function createInitialRoomState(roomCode, utcDay = "") {
     winnerId: null,
     log: [],
     chat: [],
+    activityFeed: [],
+    activitySeq: 0,
   };
 }
 
 export function addLog(state, text) {
   state.log.push({ id: Date.now() + Math.random(), text });
   if (state.log.length > 60) state.log.shift();
+}
+
+export function addActivity(state, player, icon, text) {
+  if (!Array.isArray(state.activityFeed)) state.activityFeed = [];
+  state.activitySeq = (state.activitySeq || 0) + 1;
+  state.activityFeed.push({
+    id: state.activitySeq,
+    playerId: player ? player.id : null,
+    name: player ? player.name : "",
+    color: player ? player.color : "#f59e0b",
+    icon,
+    text,
+    ts: Date.now(),
+  });
+  if (state.activityFeed.length > 15) state.activityFeed.shift();
 }
 
 export function addChat(state, player, text) {
@@ -426,6 +443,8 @@ export function startGame(state) {
   state.activeTrade = null;
   state.winnerId = null;
   state.log = [];
+  state.activityFeed = [];
+  state.activitySeq = 0;
   addLog(state, `Game started! Opening dice roll-off (Round 1): roll to decide setup order. Numbers are hidden behind alphabet chits until all 2nd settlements are placed.`);
   return { ok: true };
 }
@@ -676,6 +695,7 @@ export function updateLongestRoad(state) {
     if (state.longestRoadPlayerId !== newHolder.id) {
       state.longestRoadPlayerId = newHolder.id;
       addLog(state, `${newHolder.name} claimed Longest Road (${maxPlayerLen})!`);
+      addActivity(state, newHolder, "🛤️", `${newHolder.name} got Longest Road!`);
     }
     state.longestRoadLength = maxPlayerLen;
   } else if (!currentHolder || currentHolderLen < maxPlayerLen) {
@@ -690,6 +710,7 @@ export function updateLargestArmy(state, player) {
     if (state.largestArmyPlayerId !== player.id) {
       state.largestArmyPlayerId = player.id;
       addLog(state, `${player.name} claimed Largest Army (${player.knightsPlayed} Knights)!`);
+      addActivity(state, player, "⚔️", `${player.name} got Largest Army!`);
     }
   }
 }
@@ -788,6 +809,7 @@ export function applyAction(state, playerId, action) {
         player.resources[r] += g - w;
       }
       addLog(state, `${player.name} accepted ${proposer.name}'s trade offer!`);
+      addActivity(state, player, "🤝", `${player.name} traded with ${proposer.name}`);
       state.activeTrade = null;
       return { ok: true };
     } else {
@@ -820,6 +842,7 @@ export function applyAction(state, playerId, action) {
       state.board.vertices[vertexId].building = { playerId, type: "settlement" };
       player.settlementsBuilt += 1;
       addLog(state, `${player.name} built a settlement.`);
+      addActivity(state, player, "🏠", `${player.name} built a Settlement`);
 
       if (state.phase === "SETUP_SETTLEMENT_1") {
         state.lastSetupVertexId = vertexId;
@@ -851,6 +874,7 @@ export function applyAction(state, playerId, action) {
       state.board.edges[edgeId].road = { playerId };
       player.roadsBuilt += 1;
       addLog(state, `${player.name} built a road.`);
+      addActivity(state, player, "🛤️", `${player.name} built a Road`);
 
       if (state.phase === "SETUP_ROAD_1") {
         const order = state.setupOrderHighToLow;
@@ -911,6 +935,7 @@ export function applyAction(state, playerId, action) {
       player.settlementsBuilt -= 1;
       player.citiesBuilt += 1;
       addLog(state, `${player.name} upgraded a settlement to a city.`);
+      addActivity(state, player, "🏰", `${player.name} built a City`);
       checkVictory(state);
       return { ok: true };
     }
@@ -1063,6 +1088,7 @@ export function applyAction(state, playerId, action) {
         boughtTurn: state.turnNumber,
       });
       addLog(state, `${player.name} bought a Development Card.`);
+      addActivity(state, player, "🃏", `${player.name} got a Development Card`);
       checkVictory(state);
       return { ok: true };
     }
@@ -1101,6 +1127,7 @@ export function applyAction(state, playerId, action) {
       if (action.cardType === "knight") {
         player.knightsPlayed += 1;
         addLog(state, `${player.name} played a Knight! (Total: ${player.knightsPlayed})`);
+        addActivity(state, player, "⚔️", `${player.name} played a Knight`);
         updateLargestArmy(state, player);
         if (checkVictory(state)) return { ok: true };
         state.robberReturnPhase = state.phase;
@@ -1111,12 +1138,14 @@ export function applyAction(state, playerId, action) {
         state.freeRoadsLeft = Math.min(2, remaining);
         state.phase = "ROAD_BUILDING";
         addLog(state, `${player.name} played Road Building (${state.freeRoadsLeft} free roads).`);
+        addActivity(state, player, "🛤️", `${player.name} played Road Building`);
       } else if (action.cardType === "year_of_plenty") {
         const { res1, res2 } = action;
         if (!RESOURCES.includes(res1) || !RESOURCES.includes(res2)) return { error: "Pick 2 valid resources." };
         player.resources[res1] += 1;
         player.resources[res2] += 1;
         addLog(state, `${player.name} played Year of Plenty (+1 ${res1}, +1 ${res2}).`);
+        addActivity(state, player, "🌾", `${player.name} played Year of Plenty`);
       } else if (action.cardType === "monopoly") {
         const { resource } = action;
         if (!RESOURCES.includes(resource)) return { error: "Pick a valid resource." };
@@ -1131,6 +1160,7 @@ export function applyAction(state, playerId, action) {
           }
         }
         addLog(state, `${player.name} played Monopoly on ${resource} and took ${stolen} cards!`);
+        addActivity(state, player, "💰", `${player.name} played Monopoly`);
       }
       return { ok: true };
     }
@@ -1146,6 +1176,7 @@ export function applyAction(state, playerId, action) {
       player.resources[give] -= rate;
       player.resources[receive] += 1;
       addLog(state, `${player.name} traded ${rate} ${give} for 1 ${receive} with the bank.`);
+      addActivity(state, player, "🏦", `${player.name} traded with the Bank`);
       return { ok: true };
     }
 
@@ -1213,6 +1244,7 @@ function stealRandomCard(state, thief, victim) {
   victim.resources[stolen] -= 1;
   thief.resources[stolen] += 1;
   addLog(state, `${thief.name} stole 1 card from ${victim.name}.`);
+  addActivity(state, thief, "🕵️", `${thief.name} stole a card from ${victim.name}`);
 }
 
 export function serializeStateForPlayer(state, viewerId) {
@@ -1256,6 +1288,7 @@ export function serializeStateForPlayer(state, viewerId) {
     board: safeBoard,
     log: state.log || [],
     chat: state.chat || [],
+    activityFeed: state.activityFeed || [],
     youId: viewerId,
     players: state.players.map((p) => {
       const isSelf = p.id === viewerId;

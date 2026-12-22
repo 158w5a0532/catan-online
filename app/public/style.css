@@ -1922,3 +1922,197 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
     font-size: 0.68rem;
   }
 }
+
+/* =========================================================
+   V14 UX UPGRADES: LABELED COST CHIPS, PERSISTENT TURN ALERT, TOP ACTIVITY BANNERS
+   ========================================================= */
+
+/* 1. Two-Row Readable Build Recipes & Labeled Resource Cost Chips */
+.recipe-btn {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 9px 10px;
+}
+.guide-recipe-card {
+  cursor: default;
+}
+.recipe-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.recipe-top .recipe-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.recipe-top .recipe-vp {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.cost-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.mini-res-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+.mini-res-chip img {
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+.mini-res-chip .mrc-text {
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* 2. Persistent "Your Turn to Roll Dice" Highlighted Alert (Stays until OK clicked) */
+.turn-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 10, 22, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 55;
+  padding: 16px;
+}
+.turn-alert-box {
+  background: linear-gradient(160deg, #1b2842, #0f172a);
+  border: 2.5px solid var(--accent);
+  border-radius: 18px;
+  padding: 22px 20px 18px;
+  width: min(92vw, 350px);
+  text-align: center;
+  box-shadow: 0 0 36px rgba(245, 158, 11, 0.42), 0 18px 44px rgba(0, 0, 0, 0.65);
+  animation: turn-alert-pop 0.28s cubic-bezier(0.22, 1, 0.36, 1), turn-alert-glow 1.8s ease-in-out infinite;
+}
+.turn-alert-icon {
+  font-size: 2.8rem;
+  line-height: 1;
+  margin-bottom: 8px;
+}
+.turn-alert-box h3 {
+  font-size: 1.35rem;
+  color: #fde68a;
+  margin-bottom: 6px;
+}
+.turn-alert-msg {
+  font-size: 0.96rem;
+  color: #f8fafc;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.turn-alert-sub {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  margin-bottom: 10px;
+}
+.turn-alert-ok {
+  margin-top: 10px;
+  padding: 12px 16px;
+  font-size: 1rem;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4);
+}
+@keyframes turn-alert-pop {
+  0%   { opacity: 0; transform: scale(0.86) translateY(10px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes turn-alert-glow {
+  0%, 100% { box-shadow: 0 0 22px rgba(245, 158, 11, 0.32), 0 18px 44px rgba(0, 0, 0, 0.65); }
+  50%      { box-shadow: 0 0 38px rgba(245, 158, 11, 0.68), 0 18px 44px rgba(0, 0, 0, 0.65); }
+}
+
+/* 3. Top Activity Notification Banners (Non-blocking, Spoiler-Free) */
+.activity-feed-banners {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  z-index: 15;
+  pointer-events: none;
+  width: min(94%, 380px);
+}
+.activity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(11, 19, 36, 0.92);
+  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  border-left-width: 4px;
+  border-radius: 999px;
+  padding: 6px 13px 6px 10px;
+  color: #f8fafc;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  max-width: 100%;
+  animation: activity-slide-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.32s ease, transform 0.32s ease;
+}
+.activity-pill.fade-out {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+.activity-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.activity-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.activity-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes activity-slide-in {
+  0%   { opacity: 0; transform: translateY(-10px) scale(0.95); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 1024px) {
+  .activity-feed-banners {
+    top: 6px;
+    width: min(94%, 340px);
+  }
+  .activity-pill {
+    font-size: 0.76rem;
+    padding: 5px 11px 5px 9px;
+  }
+  .floating-trade {
+    top: 42px;
+  }
+}

@@ -330,6 +330,8 @@ export class CatanRoom extends DurableObject {
       this.state.roundId = 0;
       this.state.diceRolledThisRound = [];
       this.state.chat = [];
+      this.state.activityFeed = [];
+      this.state.activitySeq = 0;
       addLog(this.state, "Returned to lobby.");
       await this.saveState();
       this.broadcastState();

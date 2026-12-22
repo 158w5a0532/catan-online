@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Settlers Online</title>
-  <link rel="stylesheet" href="/style.css?v=13" />
+  <link rel="stylesheet" href="/style.css?v=14" />
 </head>
 <body>
   <!-- PRIVATE ACCESS PASSWORD GATE -->
@@ -147,6 +147,7 @@
       <!-- CENTER: INTERACTIVE BOARD + ANIMATED DICE TRAY -->
       <section class="board-stage">
         <div id="board-legend" class="board-legend"></div>
+        <div id="activity-feed-banners" class="activity-feed-banners"></div>
         <svg id="board-svg" viewBox="-325 -320 650 640" xmlns="http://www.w3.org/2000/svg"></svg>
         <div id="board-dice-tray" class="board-dice-tray"></div>
         <div id="board-hint" class="board-hint hidden"></div>
@@ -210,9 +211,20 @@
     <div id="modal-box" class="modal-box"></div>
   </div>
 
+  <!-- PERSISTENT YOUR-TURN ROLL ALERT -->
+  <div id="turn-alert-backdrop" class="turn-alert-backdrop hidden">
+    <div id="turn-alert-box" class="turn-alert-box">
+      <div class="turn-alert-icon">🎲</div>
+      <h3 id="turn-alert-title">It's Your Turn!</h3>
+      <p id="turn-alert-msg" class="turn-alert-msg">Time to roll the dice.</p>
+      <p id="turn-alert-sub" class="turn-alert-sub hidden"></p>
+      <button id="btn-turn-alert-ok" type="button" class="btn-primary full-width turn-alert-ok">OK — Ready to Roll</button>
+    </div>
+  </div>
+
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=13"></script>
+  <script src="/app.js?v=14"></script>
 </body>
 </html>
