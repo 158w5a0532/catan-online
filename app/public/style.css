@@ -2191,3 +2191,27 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
     z-index: 8;
   }
 }
+
+/* =========================================================
+   V16 PATCH: SLIM SINGLE-PILL TOP ACTIVITY BANNER
+   ========================================================= */
+.activity-feed-banners {
+  top: 4px;
+}
+.activity-pill {
+  padding: 4px 11px 4px 8px;
+  font-size: 0.74rem;
+  gap: 6px;
+}
+.activity-icon {
+  font-size: 0.85rem;
+}
+@media (max-width: 1024px) {
+  .activity-feed-banners {
+    top: 4px;
+  }
+  .activity-pill {
+    padding: 3px 10px 3px 8px;
+    font-size: 0.72rem;
+  }
+}

@@ -75,8 +75,8 @@ function getSnugPortPos(board, port) {
   const nyRaw = ownerHex ? (my - ownerHex.y) : my;
   const nLen = Math.hypot(nxRaw, nyRaw) || 1;
   return {
-    x: +(mx + (nxRaw / nLen) * 23).toFixed(2),
-    y: +(my + (nyRaw / nLen) * 23).toFixed(2),
+    x: +(mx + (nxRaw / nLen) * 31).toFixed(2),
+    y: +(my + (nyRaw / nLen) * 31).toFixed(2),
   };
 }
 
@@ -994,12 +994,13 @@ function renderLobbyBoard() {
   }
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-268 -270 536 544" : "-272 -270 544 540");
+  svg.setAttribute("viewBox", portrait ? "-278 -276 556 552" : "-276 -278 552 556");
 
   const R = 60;
   let html = getHexPatternsDefs("lobby", portrait);
 
-  // Snug Coastal Ports
+  // Snug Coastal Port Dock Lines (underneath hexes) + Badges (drawn above hexes)
+  let lobbyPortBadgesHtml = "";
   for (const p of board.ports) {
     const v1 = boardPt(board.vertices[p.v1].x, board.vertices[p.v1].y, portrait);
     const v2 = boardPt(board.vertices[p.v2].x, board.vertices[p.v2].y, portrait);
@@ -1010,7 +1011,9 @@ function renderLobbyBoard() {
     html += `
       <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v1.x.toFixed(1)}" y2="${v1.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
       <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v2.x.toFixed(1)}" y2="${v2.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
-      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="17" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+    `;
+    lobbyPortBadgesHtml += `
+      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="16.5" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
       <text x="${pp.x.toFixed(1)}" y="${(pp.y - 1).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="900">${label}</text>
       <text x="${pp.x.toFixed(1)}" y="${(pp.y + 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="800">${sub}</text>
     `;
@@ -1058,6 +1061,7 @@ function renderLobbyBoard() {
     html += `</g>`;
   }
 
+  html += lobbyPortBadgesHtml;
   svg.innerHTML = html;
 
   if (isHost) {
@@ -1361,10 +1365,8 @@ function showActivityBanner(ev) {
     <span class="activity-icon">${ev.icon || "📣"}</span>
     <span class="activity-text">${escapeHtml(ev.text)}</span>
   `;
+  stack.innerHTML = "";
   stack.appendChild(pill);
-  while (stack.children.length > 2) {
-    stack.removeChild(stack.firstChild);
-  }
   setTimeout(() => {
     pill.classList.add("fade-out");
     setTimeout(() => pill.remove(), 350);
@@ -1381,10 +1383,8 @@ function updateActivityBanners() {
   const fresh = feed.filter((ev) => ev.id > lastSeenActivityId);
   if (fresh.length === 0) return;
   lastSeenActivityId = fresh[fresh.length - 1].id;
-  // Cap burst display to the latest 2 events
-  for (const ev of fresh.slice(-2)) {
-    showActivityBanner(ev);
-  }
+  // Show only the latest 1 event so the top bar stays slim
+  showActivityBanner(fresh[fresh.length - 1]);
 }
 
 
@@ -1779,12 +1779,13 @@ function renderBoard(isMyTurn) {
   if (!board) return;
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-268 -270 536 544" : "-272 -270 544 540");
+  svg.setAttribute("viewBox", portrait ? "-278 -276 556 552" : "-276 -278 552 556");
 
   const R = 60;
   let html = getHexPatternsDefs("game", portrait);
 
-  // 1. Snug Coastal Ports (Pulled close to shore so the island fills the phone screen)
+  // 1. Snug Coastal Port Dock Lines (underneath hexes) + Badges (drawn above hexes)
+  let gamePortBadgesHtml = "";
   for (const p of board.ports) {
     const v1 = boardPt(board.vertices[p.v1].x, board.vertices[p.v1].y, portrait);
     const v2 = boardPt(board.vertices[p.v2].x, board.vertices[p.v2].y, portrait);
@@ -1795,7 +1796,9 @@ function renderBoard(isMyTurn) {
     html += `
       <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v1.x.toFixed(1)}" y2="${v1.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
       <line x1="${pp.x.toFixed(1)}" y1="${pp.y.toFixed(1)}" x2="${v2.x.toFixed(1)}" y2="${v2.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="3 3" opacity="0.82" />
-      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="17" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+    `;
+    gamePortBadgesHtml += `
+      <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="16.5" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
       <text x="${pp.x.toFixed(1)}" y="${(pp.y - 1).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="900">${label}</text>
       <text x="${pp.x.toFixed(1)}" y="${(pp.y + 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="800">${sub}</text>
     `;
@@ -1856,6 +1859,9 @@ function renderBoard(isMyTurn) {
     }
     html += `</g>`;
   }
+
+  // 2b. Port Badges rendered above hexes (below streets/buildings)
+  html += gamePortBadgesHtml;
 
   // 3. Built Streets (Paved roadbed + player color + white dashed lane markings)
   for (const e of board.edges) {
