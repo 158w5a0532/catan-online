@@ -95,6 +95,44 @@ export default {
       return stub.fetch(new Request(forwardUrl, request));
     }
 
+    // 2b. Protected Cloudflare Realtime TURN credential generator (falls back to free STUN if secrets not set)
+    const turnMatch = url.pathname.match(/^\/api\/room\/([A-Za-z0-9_-]{2,20})\/turn$/);
+    if (turnMatch && (request.method === "POST" || request.method === "GET")) {
+      const roomCode = turnMatch[1].toUpperCase();
+      if (!(await isAuthorizedForRoom(request, env, url, roomCode))) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
+      const stunFallback = [{ urls: "stun:stun.cloudflare.com:3478" }];
+      const keyId = String(env.TURN_KEY_ID || "").trim();
+      const apiToken = String(env.TURN_KEY_API_TOKEN || "").trim();
+      if (!keyId || !apiToken) {
+        return Response.json({ ok: true, mode: "stun", iceServers: stunFallback });
+      }
+      try {
+        const cfRes = await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ttl: 14400 }),
+          }
+        );
+        if (!cfRes.ok) {
+          return Response.json({ ok: true, mode: "stun", iceServers: stunFallback });
+        }
+        const data = await cfRes.json();
+        const servers = Array.isArray(data.iceServers)
+          ? data.iceServers
+          : (data.iceServers ? [data.iceServers] : stunFallback);
+        return Response.json({ ok: true, mode: "turn", iceServers: servers });
+      } catch {
+        return Response.json({ ok: true, mode: "stun", iceServers: stunFallback });
+      }
+    }
+
     // 3. Protected WebSocket route: /api/room/:code/ws?name=...&token=...&pass=...&invite=...
     const wsMatch = url.pathname.match(/^\/api\/room\/([A-Za-z0-9_-]{2,20})\/ws$/);
     if (wsMatch) {

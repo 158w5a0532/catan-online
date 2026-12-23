@@ -138,10 +138,13 @@ export class CatanRoom extends DurableObject {
     const [client, server] = Object.values(pair);
 
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ playerId: player.id, roomCode });
+    server.serializeAttachment({ playerId: player.id, roomCode, inVoice: false, voiceMuted: false });
 
     await this.saveState();
     this.broadcastState();
+    try {
+      server.send(JSON.stringify({ type: "VOICE_STATE", peers: this.getVoicePeers() }));
+    } catch {}
     await this.scheduleNextAlarm();
 
     return new Response(null, { status: 101, webSocket: client });
@@ -180,6 +183,10 @@ export class CatanRoom extends DurableObject {
         this.broadcastState();
         await this.scheduleNextAlarm();
       }
+      if (meta.inVoice) {
+        ws.serializeAttachment({ ...meta, inVoice: false, voiceMuted: false });
+        this.broadcastVoiceState();
+      }
       try { ws.close(4002, "Left room"); } catch {}
       return;
     }
@@ -187,6 +194,43 @@ export class CatanRoom extends DurableObject {
     // Heartbeat ping
     if (msg.type === "PING") {
       try { ws.send(JSON.stringify({ type: "PONG" })); } catch {}
+      return;
+    }
+
+    // In-Game Group Voice Chat signaling (stored on WS attachment — ZERO SQLite writes!)
+    if (msg.type === "VOICE_JOIN") {
+      if (this.state.phase === "LOBBY") {
+        return this.sendError(ws, "Voice call is available once the game starts.");
+      }
+      ws.serializeAttachment({ ...meta, inVoice: true, voiceMuted: !!msg.muted });
+      this.broadcastVoiceState();
+      return;
+    }
+
+    if (msg.type === "VOICE_MUTE") {
+      if (meta.inVoice) {
+        ws.serializeAttachment({ ...meta, voiceMuted: !!msg.muted });
+        this.broadcastVoiceState();
+      }
+      return;
+    }
+
+    if (msg.type === "VOICE_LEAVE") {
+      if (meta.inVoice) {
+        ws.serializeAttachment({ ...meta, inVoice: false, voiceMuted: false });
+        this.broadcastVoiceState();
+      }
+      return;
+    }
+
+    if (msg.type === "VOICE_OFFER" || msg.type === "VOICE_ANSWER" || msg.type === "VOICE_ICE") {
+      if (!meta.inVoice || !msg.toPlayerId) return;
+      this.sendToPlayer(msg.toPlayerId, {
+        type: msg.type,
+        fromPlayerId: playerId,
+        sdp: msg.sdp || null,
+        candidate: msg.candidate || null,
+      });
       return;
     }
 
@@ -332,9 +376,14 @@ export class CatanRoom extends DurableObject {
       this.state.chat = [];
       this.state.activityFeed = [];
       this.state.activitySeq = 0;
+      for (const s of this.ctx.getWebSockets()) {
+        const m = s.deserializeAttachment();
+        if (m?.inVoice) s.serializeAttachment({ ...m, inVoice: false, voiceMuted: false });
+      }
       addLog(this.state, "Returned to lobby.");
       await this.saveState();
       this.broadcastState();
+      this.broadcastVoiceState();
       return;
     }
 
@@ -352,6 +401,10 @@ export class CatanRoom extends DurableObject {
   async webSocketClose(ws) {
     const meta = ws.deserializeAttachment();
     if (!meta?.playerId) return;
+    const wasInVoice = !!meta.inVoice;
+    if (wasInVoice) {
+      try { ws.serializeAttachment({ ...meta, inVoice: false, voiceMuted: false }); } catch {}
+    }
     await this.loadState(meta.roomCode);
     const p = getPlayer(this.state, meta.playerId);
     if (p && !p.isBot) {
@@ -366,6 +419,9 @@ export class CatanRoom extends DurableObject {
         this.broadcastState();
         await this.scheduleNextAlarm();
       }
+    }
+    if (wasInVoice) {
+      this.broadcastVoiceState();
     }
   }
 
@@ -384,8 +440,8 @@ export class CatanRoom extends DurableObject {
         this.state.pendingDiscards.some((id) => getPlayer(this.state, id)?.isBot);
 
       const botNeedsTradeResponse = this.state.activeTrade && (
-        this.state.activeTrade.kind === "PORT_DEAL"
-          ? !!getPlayer(this.state, this.state.activeTrade.toPlayerId)?.isBot
+        this.state.activeTrade.kind === "port"
+          ? !!getPlayer(this.state, this.state.activeTrade.portOwnerId)?.isBot
           : this.state.players.some(
               (p) =>
                 p.isBot &&
@@ -451,9 +507,9 @@ export class CatanRoom extends DurableObject {
         if (res.ok) changed = true;
       }
     } else if (this.state.activeTrade) {
-      const bot = this.state.activeTrade.kind === "PORT_DEAL"
-        ? (getPlayer(this.state, this.state.activeTrade.toPlayerId)?.isBot
-            ? getPlayer(this.state, this.state.activeTrade.toPlayerId)
+      const bot = this.state.activeTrade.kind === "port"
+        ? (getPlayer(this.state, this.state.activeTrade.portOwnerId)?.isBot
+            ? getPlayer(this.state, this.state.activeTrade.portOwnerId)
             : null)
         : this.state.players.find(
             (p) =>
@@ -501,6 +557,34 @@ export class CatanRoom extends DurableObject {
 
   sendError(ws, message) {
     try { ws.send(JSON.stringify({ type: "ERROR", message })); } catch {}
+  }
+
+  getVoicePeers() {
+    const byPlayer = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment();
+      if (meta?.playerId && meta.inVoice) {
+        byPlayer.set(meta.playerId, { playerId: meta.playerId, muted: !!meta.voiceMuted });
+      }
+    }
+    return [...byPlayer.values()];
+  }
+
+  broadcastVoiceState() {
+    const payload = JSON.stringify({ type: "VOICE_STATE", peers: this.getVoicePeers() });
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.send(payload); } catch {}
+    }
+  }
+
+  sendToPlayer(targetPlayerId, data) {
+    const payload = JSON.stringify(data);
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment();
+      if (meta?.playerId === targetPlayerId && meta.inVoice) {
+        try { ws.send(payload); } catch {}
+      }
+    }
   }
 
   broadcastState() {
