@@ -579,6 +579,14 @@ let ws = null;
 let state = null;
 let buildMode = null;
 let openSheet = null; // null | "build" | "trade" | "cards" | "chat"
+let tradeTab = "bank"; // "bank" | "player" | "port"
+let bankGiveRes = null;
+let bankGetRes = null;
+let portOwnerId = null;
+let portTypeSel = null;
+let portGiveRes = null;
+let portGetRes = null;
+let portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardPick = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
@@ -994,7 +1002,7 @@ function renderLobbyBoard() {
   }
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-278 -276 556 552" : "-276 -278 552 556");
+  svg.setAttribute("viewBox", portrait ? "-272 -270 544 540" : "-270 -272 540 544");
 
   const R = 60;
   let html = getHexPatternsDefs("lobby", portrait);
@@ -1221,13 +1229,19 @@ function renderGame() {
   $("desktop-resources").innerHTML = handHtml;
   $("mobile-resources").innerHTML = handHtml;
 
-  // Tap any owned resource card in your hand -> opens Tap-to-Trade with that card pre-selected!
+  // Tap any owned resource card in your hand -> opens Trade on Bank tab if affordable, else Players tab!
   document.querySelectorAll("[data-quick-trade]").forEach((el) => {
     el.onclick = () => {
       if (!inMain) return;
       const r = el.dataset.quickTrade;
       resetTradeDraft();
-      if (me.resources[r] > 0) tradeGive[r] = 1;
+      if (me.resources[r] >= getMyPortRate(r)) {
+        tradeTab = "bank";
+        bankGiveRes = r;
+      } else {
+        tradeTab = "player";
+        if (me.resources[r] > 0) tradeGive[r] = 1;
+      }
       openBottomSheet("trade");
     };
   });
@@ -1500,9 +1514,10 @@ function renderChatHtml() {
   if (chats.length === 0) {
     return `<div style="color:var(--muted);font-size:0.78rem">No messages yet. Say hi or negotiate a trade!</div>`;
   }
-  return chats.map((m) =>
-    `<div class="chat-msg"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${formatChatTextWithIcons(m.text)}</div>`
-  ).join("");
+  return chats.map((m) => {
+    const sysCls = m.isSystem ? " chat-msg-system" : "";
+    return `<div class="chat-msg${sysCls}"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${formatChatTextWithIcons(m.text)}</div>`;
+  }).join("");
 }
 
 function renderFloatingTrade() {
@@ -1511,10 +1526,49 @@ function renderFloatingTrade() {
   if (!tr) { box.classList.add("hidden"); return; }
 
   const fromP = state.players.find((p) => p.id === tr.fromPlayerId);
+  box.classList.remove("hidden");
+
+  if (tr.kind === "PORT_DEAL") {
+    const ownerP = state.players.find((p) => p.id === tr.toPlayerId);
+    const portLabel = tr.portType === "3:1" ? "3:1 Any" : `2:1 ${RES_LABELS[tr.portType]}`;
+    const bankGiveChip = costChipsHtml({ [tr.giveResource]: tr.rate });
+    const bankGetChip = costChipsHtml({ [tr.receiveResource]: 1 });
+    const feeEntries = Object.fromEntries(RESOURCES.filter((r) => (tr.fee?.[r] || 0) > 0).map((r) => [r, tr.fee[r]]));
+    const hasFee = Object.keys(feeEntries).length > 0;
+    const feeChips = hasFee ? costChipsHtml(feeEntries) : `<span class="free-fee-badge">0 cards (Free)</span>`;
+
+    if (tr.fromPlayerId === state.youId) {
+      box.innerHTML = `
+        <strong>⚓ Port Deal Sent to ${escapeHtml(ownerP?.name || "Owner")} (Waiting...)</strong>
+        <div class="trade-visual-row"><span>Bank:</span>${bankGiveChip}<span>→</span>${bankGetChip}</div>
+        <div class="trade-visual-row"><span>Fee to ${escapeHtml(ownerP?.name || "Owner")}:</span>${feeChips}</div>
+        <div class="trade-actions-row"><button class="btn-danger" id="ft-cancel">Cancel Request</button></div>
+      `;
+      $("ft-cancel").onclick = () => send({ type: "CANCEL_TRADE" });
+    } else if (tr.toPlayerId === state.youId) {
+      box.innerHTML = `
+        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} wants your ${portLabel} Port</strong>
+        <div class="trade-visual-row"><span>You Get (Fee):</span>${feeChips}</div>
+        <div class="trade-visual-row" style="font-size:0.75rem;color:var(--muted)"><span>You Give: <strong>Nothing</strong> (Bank trades ${tr.rate} ${RES_LABELS[tr.giveResource]} → 1 ${RES_LABELS[tr.receiveResource]})</span></div>
+        <div class="trade-actions-row">
+          <button class="btn-success" id="ft-accept">Accept</button>
+          <button class="btn-secondary" id="ft-decline">Decline</button>
+        </div>
+      `;
+      $("ft-accept").onclick = () => send({ type: "RESPOND_TRADE", accept: true });
+      $("ft-decline").onclick = () => send({ type: "RESPOND_TRADE", accept: false });
+    } else {
+      box.innerHTML = `
+        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} asked ${escapeHtml(ownerP?.name || "Owner")} for ${portLabel} Port</strong>
+        <div class="trade-visual-row"><span>Fee:</span>${feeChips}</div>
+      `;
+    }
+    return;
+  }
+
   const giveChips = costChipsHtml(Object.fromEntries(RESOURCES.filter((r) => tr.give[r] > 0).map((r) => [r, tr.give[r]])));
   const wantChips = costChipsHtml(Object.fromEntries(RESOURCES.filter((r) => tr.want[r] > 0).map((r) => [r, tr.want[r]])));
 
-  box.classList.remove("hidden");
   if (tr.fromPlayerId === state.youId) {
     box.innerHTML = `
       <strong>Your Trade Offer (Waiting...)</strong>
@@ -1540,10 +1594,39 @@ function renderFloatingTrade() {
   }
 }
 
-// --- BOTTOM SHEET CONTROLLER (BUILD / TAP-TO-TRADE / CARDS / CHAT) ---
+// --- BOTTOM SHEET CONTROLLER (BUILD / 3-TAB TRADE / CARDS / CHAT) ---
 function resetTradeDraft() {
+  bankGiveRes = null;
+  bankGetRes = null;
+  portGiveRes = null;
+  portGetRes = null;
+  portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
   tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
   tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+}
+
+function getOpponentOwnedPorts() {
+  if (!state?.board?.vertices) return [];
+  const seen = new Set();
+  const list = [];
+  for (const v of state.board.vertices) {
+    if (!v.building || !v.port || v.building.playerId === state.youId) continue;
+    const key = `${v.building.playerId}:${v.port}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const owner = state.players.find((p) => p.id === v.building.playerId);
+    if (!owner) continue;
+    list.push({
+      ownerId: owner.id,
+      ownerName: owner.name,
+      ownerColor: owner.color,
+      isBot: owner.isBot,
+      portType: v.port,
+      rate: v.port === "3:1" ? 3 : 2,
+      label: v.port === "3:1" ? "3:1 Any" : `2:1 ${RES_LABELS[v.port]}`,
+    });
+  }
+  return list;
 }
 
 function openBottomSheet(name) {
@@ -1572,6 +1655,8 @@ function renderSheetContent(force = false) {
   const body = $("sheet-body");
   const prevScroll = body.scrollTop;
 
+  body.classList.toggle("sheet-body-trade", openSheet === "trade");
+
   if (openSheet === "build") {
     const key = JSON.stringify(["build", me.resources, inMain, buildMode, state.devDeckCount]);
     if (!force && key === lastSheetRenderKey) return;
@@ -1584,12 +1669,16 @@ function renderSheetContent(force = false) {
     bindBuildButtons(body);
     body.scrollTop = prevScroll;
   } else if (openSheet === "trade") {
-    const key = JSON.stringify(["trade", me.resources, inMain, state.activeTrade, tradeGive, tradeWant]);
+    const oppPorts = getOpponentOwnedPorts();
+    const key = JSON.stringify([
+      "trade", tradeTab, me.resources, inMain, state.activeTrade,
+      bankGiveRes, bankGetRes, portOwnerId, portTypeSel, portGiveRes, portGetRes, portFee,
+      tradeGive, tradeWant, oppPorts.length,
+    ]);
     if (!force && key === lastSheetRenderKey) return;
     lastSheetRenderKey = key;
-    $("sheet-title").textContent = "🤝 Tap-to-Trade (Bank & Players)";
-    renderTapTradeSheet(body, me, inMain);
-    body.scrollTop = prevScroll;
+    $("sheet-title").textContent = "🤝 Trade Center";
+    renderTapTradeSheet(body, me, inMain, oppPorts);
   } else if (openSheet === "cards") {
     const key = JSON.stringify(["cards", me.devCards, isMyTurn, state.phase, state.turnNumber, state.longestRoadPlayerId, state.largestArmyPlayerId, state.devDeckCount]);
     if (!force && key === lastSheetRenderKey) return;
@@ -1608,7 +1697,6 @@ function renderSheetContent(force = false) {
     const existingList = $("sheet-chat-list");
     const existingLog = $("sheet-log-list");
     if (!force && existingList && existingLog) {
-      // Update messages & log in-place so typing in #sheet-chat-input is NEVER wiped!
       existingList.innerHTML = renderChatHtml();
       existingList.scrollTop = existingList.scrollHeight;
       existingLog.innerHTML = state.log.slice(-25).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("");
@@ -1658,93 +1746,307 @@ function renderSheetContent(force = false) {
   }
 }
 
-function renderTapTradeSheet(body, me, inMain) {
-  // 1. Auto-detect 1-Tap Bank/Port Trades the player can afford right now!
-  const eligibleBank = RESOURCES.filter((r) => me.resources[r] >= getMyPortRate(r));
-  let quickBankHtml = "";
-  if (inMain && eligibleBank.length > 0) {
-    quickBankHtml = `<div class="quick-bank-row">
-      <div class="trade-section-label" style="margin:0;color:#fde68a">⚡ 1-Tap Bank / Port Trades Available</div>
-      ${eligibleBank.map((giveR) => {
-        const rate = getMyPortRate(giveR);
-        const targets = RESOURCES.filter((x) => x !== giveR)
-          .map((recR) => `<button class="qb-btn bg-${recR}" data-qb-give="${giveR}" data-qb-rec="${recR}">${renderResArt(recR)}</button>`)
-          .join("");
-        return `<div class="quick-bank-item">
-          <span>Give <strong>${rate} ${RES_LABELS[giveR]}</strong> → Get 1:</span>
-          <div class="quick-bank-targets">${targets}</div>
-        </div>`;
-      }).join("")}
-    </div>`;
+function renderTapTradeSheet(body, me, inMain, oppPorts) {
+  const portBadge = oppPorts.length > 0 ? ` (${oppPorts.length})` : "";
+  let scrollHtml = "";
+  let footerHtml = "";
+
+  if (!inMain) {
+    scrollHtml += `<div class="trade-status-note">You can trade during your main turn after rolling the dice.</div>`;
   }
 
-  // 2. Tap-to-Select "You Give" (ONLY shows resources you currently have!)
-  const ownedResources = RESOURCES.filter((r) => me.resources[r] > 0);
-  const giveButtonsHtml = ownedResources.length === 0
-    ? `<span style="color:var(--muted);font-size:0.8rem">You have no resource cards to give right now.</span>`
-    : ownedResources.map((r) => {
-        const left = me.resources[r] - tradeGive[r];
-        return `<button class="tap-res-btn bg-${r}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
-          <span class="tap-count">${left}</span>
-          <span class="game-icon-wrap">${renderResArt(r)}</span>
-          <span>${RES_LABELS[r]}</span>
+  // ===================== TAB 1: BANK / MY PORT =====================
+  if (tradeTab === "bank") {
+    // Auto-clear selection if player no longer has enough cards for bankGiveRes
+    if (bankGiveRes && me.resources[bankGiveRes] < getMyPortRate(bankGiveRes)) {
+      bankGiveRes = null;
+    }
+    const giveCardsHtml = RESOURCES.map((r) => {
+      const rate = getMyPortRate(r);
+      const have = me.resources[r] || 0;
+      const canDo = have >= rate;
+      const isSel = bankGiveRes === r;
+      const rateTag = canDo ? `Give ${rate}` : `Need ${rate}`;
+      const portTag = rate === 2 ? "2:1" : rate === 3 ? "3:1" : "4:1";
+      return `<button type="button" class="trade-card-btn bg-${r} ${canDo ? "can-afford" : "cannot-afford"} ${isSel ? "selected" : ""}" data-bgive="${r}" ${!canDo ? "disabled" : ""}>
+        <span class="tc-have">${have}</span>
+        <span class="tc-rate">${portTag}</span>
+        <span class="tc-art">${renderResArt(r)}</span>
+        <span class="tc-name">${RES_LABELS[r]}</span>
+        <span class="tc-sub">${rateTag}</span>
+      </button>`;
+    }).join("");
+
+    const getCardsHtml = RESOURCES.map((r) => {
+      const isSame = bankGiveRes === r;
+      const isSel = bankGetRes === r;
+      return `<button type="button" class="trade-card-btn bg-${r} ${isSel ? "selected" : ""}" data-bget="${r}" ${isSame ? "disabled" : ""}>
+        <span class="tc-art">${renderResArt(r)}</span>
+        <span class="tc-name">${RES_LABELS[r]}</span>
+        <span class="tc-sub">Get 1</span>
+      </button>`;
+    }).join("");
+
+    scrollHtml += `
+      <div class="trade-step">
+        <div class="trade-step-label">1. Tap Resource You Give (Your Best Bank/Port Rate)</div>
+        <div class="trade-5-grid">${giveCardsHtml}</div>
+      </div>
+      <div class="trade-step">
+        <div class="trade-step-label">2. Tap 1 Card You Want From Bank</div>
+        <div class="trade-5-grid">${getCardsHtml}</div>
+      </div>
+    `;
+
+    const ready = inMain && bankGiveRes && bankGetRes && bankGiveRes !== bankGetRes && me.resources[bankGiveRes] >= getMyPortRate(bankGiveRes);
+    const rateNow = bankGiveRes ? getMyPortRate(bankGiveRes) : 4;
+    const btnLabel = ready
+      ? `🏦 Trade ${rateNow} ${RES_LABELS[bankGiveRes]} → Get 1 ${RES_LABELS[bankGetRes]}`
+      : (!inMain ? "Wait for your Main Turn" : (!bankGiveRes ? "Step 1: Pick a card to Give" : "Step 2: Pick a card to Get"));
+
+    footerHtml = `
+      <button type="button" class="btn-primary full-width trade-exec-btn" id="btn-exec-bank" ${!ready ? "disabled" : ""}>${btnLabel}</button>
+    `;
+  }
+
+  // ===================== TAB 2: PLAYERS =====================
+  else if (tradeTab === "player") {
+    const ownedResources = RESOURCES.filter((r) => me.resources[r] > 0);
+    const giveButtonsHtml = ownedResources.length === 0
+      ? `<span style="color:var(--muted);font-size:0.8rem">You have no resource cards to give right now.</span>`
+      : ownedResources.map((r) => {
+          const left = me.resources[r] - tradeGive[r];
+          return `<button type="button" class="trade-card-btn bg-${r} ${tradeGive[r] > 0 ? "selected" : ""}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
+            <span class="tc-have">${left}</span>
+            <span class="tc-art">${renderResArt(r)}</span>
+            <span class="tc-name">${RES_LABELS[r]}</span>
+            <span class="tc-sub">${tradeGive[r] > 0 ? `Giving ${tradeGive[r]}` : "Tap +1"}</span>
+          </button>`;
+        }).join("");
+
+    const wantButtonsHtml = RESOURCES.map((r) =>
+      `<button type="button" class="trade-card-btn bg-${r} ${tradeWant[r] > 0 ? "selected" : ""}" data-add-want="${r}">
+        <span class="tc-art">${renderResArt(r)}</span>
+        <span class="tc-name">${RES_LABELS[r]}</span>
+        <span class="tc-sub">${tradeWant[r] > 0 ? `Want ${tradeWant[r]}` : "Tap +1"}</span>
+      </button>`
+    ).join("");
+
+    scrollHtml += `
+      <div class="trade-step">
+        <div class="trade-step-label">1. Tap Cards You Give (From Your Hand)</div>
+        <div class="trade-5-grid">${giveButtonsHtml}</div>
+      </div>
+      <div class="trade-step">
+        <div class="trade-step-label">2. Tap Cards You Want</div>
+        <div class="trade-5-grid">${wantButtonsHtml}</div>
+      </div>
+    `;
+
+    const givePills = RESOURCES.filter((r) => tradeGive[r] > 0)
+      .map((r) => `<span class="offer-pill bg-${r}" data-rem-give="${r}">${tradeGive[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+    const wantPills = RESOURCES.filter((r) => tradeWant[r] > 0)
+      .map((r) => `<span class="offer-pill bg-${r}" data-rem-want="${r}">${tradeWant[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+    const hasGive = RESOURCES.some((r) => tradeGive[r] > 0);
+    const hasWant = RESOURCES.some((r) => tradeWant[r] > 0);
+    const canSend = inMain && hasGive && hasWant && !state.activeTrade;
+
+    footerHtml = `
+      <div class="offer-tray compact-tray">
+        ${givePills || '<span style="color:var(--muted);font-size:0.75rem">Give...</span>'}
+        <span style="color:var(--accent);font-weight:800">⇄</span>
+        ${wantPills || '<span style="color:var(--muted);font-size:0.75rem">Want...</span>'}
+      </div>
+      <div class="trade-footer-btns">
+        <button type="button" class="btn-secondary" id="tr-clear">Clear</button>
+        <button type="button" class="btn-primary" id="tr-send" ${!canSend ? "disabled" : ""}>${state.activeTrade ? "Trade Pending..." : "🤝 Send to Players"}</button>
+      </div>
+    `;
+  }
+
+  // ===================== TAB 3: USE ANOTHER PLAYER'S PORT =====================
+  else if (tradeTab === "port") {
+    if (oppPorts.length === 0) {
+      scrollHtml += `
+        <div class="trade-empty-box">
+          <div style="font-size:1.6rem;margin-bottom:6px">⚓</div>
+          <strong>No opponent owns a port yet</strong>
+          <p class="subtitle" style="margin:6px 0 0">Once another player builds a settlement on a 2:1 or 3:1 coastal port, you can ask to use their port here for an agreed fee (or free if they accept).</p>
+        </div>
+      `;
+      footerHtml = `<button type="button" class="btn-secondary full-width" disabled>No Opponent Ports Available</button>`;
+    } else {
+      // Keep selection valid or auto-pick first available port
+      let selPort = oppPorts.find((p) => p.ownerId === portOwnerId && p.portType === portTypeSel);
+      if (!selPort) {
+        selPort = oppPorts[0];
+        portOwnerId = selPort.ownerId;
+        portTypeSel = selPort.portType;
+        portGiveRes = selPort.portType === "3:1" ? null : selPort.portType;
+        portGetRes = null;
+        portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+      }
+      if (selPort.portType !== "3:1") {
+        portGiveRes = selPort.portType;
+      } else if (portGiveRes && (me.resources[portGiveRes] || 0) < 3) {
+        portGiveRes = null;
+      }
+
+      const portPillsHtml = oppPorts.map((p) => {
+        const isSel = p.ownerId === selPort.ownerId && p.portType === selPort.portType;
+        return `<button type="button" class="opp-port-pill ${isSel ? "selected" : ""}" data-oport-owner="${p.ownerId}" data-oport-type="${p.portType}">
+          <span class="color-dot" style="background:${p.ownerColor}"></span>
+          <strong>${escapeHtml(p.ownerName)}</strong>
+          <span class="opp-port-tag">${p.label}</span>
         </button>`;
       }).join("");
 
-  // 3. Tap-to-Select "You Want"
-  const wantButtonsHtml = RESOURCES.map((r) =>
-    `<button class="tap-res-btn bg-${r}" data-add-want="${r}">
-      <span class="game-icon-wrap">${renderResArt(r)}</span>
-      <span>${RES_LABELS[r]}</span>
-    </button>`
-  ).join("");
+      // Step 1b (for 3:1 ports): pick which resource to put 3 of into Bank
+      let bankInputHtml = "";
+      if (selPort.portType === "3:1") {
+        const p3Cards = RESOURCES.map((r) => {
+          const have = me.resources[r] || 0;
+          const canDo = have >= 3;
+          const isSel = portGiveRes === r;
+          return `<button type="button" class="trade-card-btn bg-${r} ${canDo ? "can-afford" : "cannot-afford"} ${isSel ? "selected" : ""}" data-pgive="${r}" ${!canDo ? "disabled" : ""}>
+            <span class="tc-have">${have}</span>
+            <span class="tc-art">${renderResArt(r)}</span>
+            <span class="tc-name">${RES_LABELS[r]}</span>
+            <span class="tc-sub">${canDo ? "Give 3" : "Need 3"}</span>
+          </button>`;
+        }).join("");
+        bankInputHtml = `
+          <div class="trade-step">
+            <div class="trade-step-label">2. Tap 3 Cards to Put Into Bank (via 3:1 Port)</div>
+            <div class="trade-5-grid">${p3Cards}</div>
+          </div>
+        `;
+      } else {
+        const have = me.resources[selPort.portType] || 0;
+        const ok = have >= 2;
+        bankInputHtml = `
+          <div class="port-locked-info ${ok ? "ok" : "short"}">
+            <span>Bank Cost via ${escapeHtml(selPort.ownerName)}'s Port: <strong>2 ${RES_LABELS[selPort.portType]}</strong></span>
+            <span>${ok ? `✓ You have ${have}` : `✗ Need 2 (have ${have})`}</span>
+          </div>
+        `;
+      }
 
-  // Selected pills (tap to remove 1)
-  const givePills = RESOURCES.filter((r) => tradeGive[r] > 0)
-    .map((r) => `<span class="offer-pill bg-${r}" data-rem-give="${r}">${tradeGive[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
-  const wantPills = RESOURCES.filter((r) => tradeWant[r] > 0)
-    .map((r) => `<span class="offer-pill bg-${r}" data-rem-want="${r}">${tradeWant[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+      // Compute remaining cards after reserving bank rate + already-selected fee
+      const reservedForBank = {};
+      if (portGiveRes) reservedForBank[portGiveRes] = selPort.rate;
+      // Clamp fee if hand changed
+      RESOURCES.forEach((r) => {
+        const maxFee = Math.max(0, (me.resources[r] || 0) - (reservedForBank[r] || 0));
+        if (portFee[r] > maxFee) portFee[r] = maxFee;
+      });
 
-  const hasGive = RESOURCES.some((r) => tradeGive[r] > 0);
-  const hasWant = RESOURCES.some((r) => tradeWant[r] > 0);
+      const getStepNum = selPort.portType === "3:1" ? 3 : 2;
+      const feeStepNum = selPort.portType === "3:1" ? 4 : 3;
 
-  // Check if selected Give+Want matches an exact single Bank/Port trade
-  const giveTypes = RESOURCES.filter((r) => tradeGive[r] > 0);
-  const wantTypes = RESOURCES.filter((r) => tradeWant[r] > 0);
-  const isExactBank =
-    inMain &&
-    giveTypes.length === 1 &&
-    wantTypes.length === 1 &&
-    giveTypes[0] !== wantTypes[0] &&
-    tradeGive[giveTypes[0]] === getMyPortRate(giveTypes[0]) &&
-    tradeWant[wantTypes[0]] === 1;
+      const pGetHtml = RESOURCES.map((r) => {
+        const isSame = portGiveRes === r;
+        const isSel = portGetRes === r;
+        return `<button type="button" class="trade-card-btn bg-${r} ${isSel ? "selected" : ""}" data-pget="${r}" ${isSame ? "disabled" : ""}>
+          <span class="tc-art">${renderResArt(r)}</span>
+          <span class="tc-name">${RES_LABELS[r]}</span>
+          <span class="tc-sub">Get 1</span>
+        </button>`;
+      }).join("");
+
+      const feeButtonsHtml = RESOURCES.map((r) => {
+        const left = (me.resources[r] || 0) - (reservedForBank[r] || 0) - (portFee[r] || 0);
+        return `<button type="button" class="trade-card-btn bg-${r} ${portFee[r] > 0 ? "selected" : ""}" data-pfee-add="${r}" ${left <= 0 ? "disabled" : ""}>
+          <span class="tc-have">${Math.max(0, left)}</span>
+          <span class="tc-art">${renderResArt(r)}</span>
+          <span class="tc-name">${RES_LABELS[r]}</span>
+          <span class="tc-sub">${portFee[r] > 0 ? `Fee ${portFee[r]}` : "+1 Fee"}</span>
+        </button>`;
+      }).join("");
+
+      scrollHtml += `
+        <div class="trade-step">
+          <div class="trade-step-label">1. Choose Opponent's Port</div>
+          <div class="opp-port-row">${portPillsHtml}</div>
+        </div>
+        ${bankInputHtml}
+        <div class="trade-step">
+          <div class="trade-step-label">${getStepNum}. Tap 1 Card You Want From Bank</div>
+          <div class="trade-5-grid">${pGetHtml}</div>
+        </div>
+        <div class="trade-step">
+          <div class="trade-step-label">${feeStepNum}. Optional Fee to ${escapeHtml(selPort.ownerName)} (0+ Cards${selPort.isBot ? " — Bots require 1+" : ""})</div>
+          <div class="trade-5-grid">${feeButtonsHtml}</div>
+        </div>
+      `;
+
+      const feePills = RESOURCES.filter((r) => portFee[r] > 0)
+        .map((r) => `<span class="offer-pill bg-${r}" data-pfee-rem="${r}">${portFee[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+      const canAffordBankPart = portGiveRes && (me.resources[portGiveRes] || 0) >= selPort.rate;
+      const canAsk = inMain && !state.activeTrade && canAffordBankPart && portGetRes && portGetRes !== portGiveRes;
+
+      footerHtml = `
+        <div class="offer-tray compact-tray">
+          <span style="font-size:0.74rem;color:var(--muted)">Fee to ${escapeHtml(selPort.ownerName)}:</span>
+          ${feePills || '<span style="color:#fde68a;font-size:0.74rem;font-weight:700">Free (0 cards — owner must accept)</span>'}
+        </div>
+        <div class="trade-footer-btns">
+          <button type="button" class="btn-secondary" id="p-clear">Clear</button>
+          <button type="button" class="btn-primary" id="p-send" ${!canAsk ? "disabled" : ""}>${
+            state.activeTrade ? "Trade Pending..." :
+            (canAsk ? `⚓ Ask ${escapeHtml(selPort.ownerName)}: ${selPort.rate} ${RES_LABELS[portGiveRes]} → 1 ${RES_LABELS[portGetRes]}` : `Pick Port Cards`)
+          }</button>
+        </div>
+      `;
+    }
+  }
 
   body.innerHTML = `
-    ${quickBankHtml}
-    <div class="trade-section">
-      <div class="trade-section-label">1. Tap Cards You Give (from your hand)</div>
-      <div class="tap-card-row">${giveButtonsHtml}</div>
-    </div>
-    <div class="trade-section">
-      <div class="trade-section-label">2. Tap Cards You Want</div>
-      <div class="tap-card-row">${wantButtonsHtml}</div>
-    </div>
-    <div class="trade-section-label">Your Offer (tap a chip to remove)</div>
-    <div class="offer-tray">
-      ${givePills || '<span style="color:var(--muted);font-size:0.78rem">Give...</span>'}
-      <span style="color:var(--accent);font-weight:800">⇄</span>
-      ${wantPills || '<span style="color:var(--muted);font-size:0.78rem">Want...</span>'}
-    </div>
-    <div class="modal-actions" style="margin-top:8px">
-      <button class="btn-secondary" id="tr-clear">Clear</button>
-      ${isExactBank ? `<button class="btn-success" id="tr-bank">Bank Trade Now</button>` : ""}
-      <button class="btn-primary" id="tr-send" ${!(inMain && hasGive && hasWant && !state.activeTrade) ? "disabled" : ""}>Send to Players</button>
+    <div class="trade-sheet-wrap">
+      <div class="trade-tab-bar">
+        <button type="button" class="trade-tab-btn ${tradeTab === "bank" ? "active" : ""}" data-ttab="bank">🏦 Bank / My Port</button>
+        <button type="button" class="trade-tab-btn ${tradeTab === "player" ? "active" : ""}" data-ttab="player">🤝 Players</button>
+        <button type="button" class="trade-tab-btn ${tradeTab === "port" ? "active" : ""}" data-ttab="port">⚓ Player's Port${portBadge}</button>
+      </div>
+      <div class="trade-scroll-area">${scrollHtml}</div>
+      <div class="trade-pinned-footer">${footerHtml}</div>
     </div>
   `;
 
-  body.querySelectorAll("[data-qb-give]").forEach((b) => {
-    b.onclick = () => send({ type: "BANK_TRADE", give: b.dataset.qbGive, receive: b.dataset.qbRec });
+  // Bind Tab Switcher
+  body.querySelectorAll("[data-ttab]").forEach((b) => {
+    b.onclick = () => {
+      tradeTab = b.dataset.ttab;
+      renderSheetContent(true);
+    };
   });
+
+  // Bind Bank Tab
+  body.querySelectorAll("[data-bgive]").forEach((b) => {
+    b.onclick = () => {
+      bankGiveRes = bankGiveRes === b.dataset.bgive ? null : b.dataset.bgive;
+      if (bankGiveRes && bankGetRes === bankGiveRes) bankGetRes = null;
+      renderSheetContent(true);
+    };
+  });
+  body.querySelectorAll("[data-bget]").forEach((b) => {
+    b.onclick = () => {
+      bankGetRes = bankGetRes === b.dataset.bget ? null : b.dataset.bget;
+      renderSheetContent(true);
+    };
+  });
+  if ($("btn-exec-bank")) {
+    $("btn-exec-bank").onclick = () => {
+      if (!bankGiveRes || !bankGetRes) return;
+      const g = bankGiveRes;
+      const r = bankGetRes;
+      resetTradeDraft();
+      send({ type: "BANK_TRADE", give: g, receive: r });
+      renderSheetContent(true);
+    };
+  }
+
+  // Bind Players Tab
   body.querySelectorAll("[data-add-give]").forEach((b) => {
     b.onclick = () => { tradeGive[b.dataset.addGive] += 1; renderSheetContent(true); };
   });
@@ -1757,19 +2059,70 @@ function renderTapTradeSheet(body, me, inMain) {
   body.querySelectorAll("[data-rem-want]").forEach((b) => {
     b.onclick = () => { tradeWant[b.dataset.remWant] = Math.max(0, tradeWant[b.dataset.remWant] - 1); renderSheetContent(true); };
   });
-
-  $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(true); };
-  if ($("tr-bank")) {
-    $("tr-bank").onclick = () => {
-      send({ type: "BANK_TRADE", give: giveTypes[0], receive: wantTypes[0] });
+  if ($("tr-clear")) {
+    $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(true); };
+  }
+  if ($("tr-send")) {
+    $("tr-send").onclick = () => {
+      send({ type: "OFFER_TRADE", give: { ...tradeGive }, want: { ...tradeWant } });
       resetTradeDraft();
+      closeBottomSheet();
     };
   }
-  $("tr-send").onclick = () => {
-    send({ type: "OFFER_TRADE", give: { ...tradeGive }, want: { ...tradeWant } });
-    resetTradeDraft();
-    closeBottomSheet();
-  };
+
+  // Bind Player's Port Tab
+  body.querySelectorAll("[data-oport-owner]").forEach((b) => {
+    b.onclick = () => {
+      portOwnerId = b.dataset.oportOwner;
+      portTypeSel = b.dataset.oportType;
+      portGiveRes = portTypeSel === "3:1" ? null : portTypeSel;
+      portGetRes = null;
+      portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+      renderSheetContent(true);
+    };
+  });
+  body.querySelectorAll("[data-pgive]").forEach((b) => {
+    b.onclick = () => {
+      portGiveRes = portGiveRes === b.dataset.pgive ? null : b.dataset.pgive;
+      if (portGiveRes && portGetRes === portGiveRes) portGetRes = null;
+      renderSheetContent(true);
+    };
+  });
+  body.querySelectorAll("[data-pget]").forEach((b) => {
+    b.onclick = () => {
+      portGetRes = portGetRes === b.dataset.pget ? null : b.dataset.pget;
+      renderSheetContent(true);
+    };
+  });
+  body.querySelectorAll("[data-pfee-add]").forEach((b) => {
+    b.onclick = () => { portFee[b.dataset.pfeeAdd] += 1; renderSheetContent(true); };
+  });
+  body.querySelectorAll("[data-pfee-rem]").forEach((b) => {
+    b.onclick = () => { portFee[b.dataset.pfeeRem] = Math.max(0, portFee[b.dataset.pfeeRem] - 1); renderSheetContent(true); };
+  });
+  if ($("p-clear")) {
+    $("p-clear").onclick = () => {
+      if (portTypeSel === "3:1") portGiveRes = null;
+      portGetRes = null;
+      portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+      renderSheetContent(true);
+    };
+  }
+  if ($("p-send")) {
+    $("p-send").onclick = () => {
+      if (!portOwnerId || !portTypeSel || !portGiveRes || !portGetRes) return;
+      send({
+        type: "OFFER_PORT_DEAL",
+        ownerId: portOwnerId,
+        portType: portTypeSel,
+        giveResource: portGiveRes,
+        receiveResource: portGetRes,
+        fee: { ...portFee },
+      });
+      resetTradeDraft();
+      closeBottomSheet();
+    };
+  }
 }
 
 // --- BOARD SVG RENDERER ---
@@ -1779,7 +2132,7 @@ function renderBoard(isMyTurn) {
   if (!board) return;
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-278 -276 556 552" : "-276 -278 552 556");
+  svg.setAttribute("viewBox", portrait ? "-272 -270 544 540" : "-270 -272 540 544");
 
   const R = 60;
   let html = getHexPatternsDefs("game", portrait);
