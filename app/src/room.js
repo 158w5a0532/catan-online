@@ -383,13 +383,16 @@ export class CatanRoom extends DurableObject {
       const botNeedsDiscard = this.state.phase === "DISCARD" &&
         this.state.pendingDiscards.some((id) => getPlayer(this.state, id)?.isBot);
 
-      const botNeedsTradeResponse = this.state.activeTrade &&
-        this.state.players.some(
-          (p) =>
-            p.isBot &&
-            p.id !== this.state.activeTrade.fromPlayerId &&
-            !this.state.activeTrade.declinedBy.includes(p.id)
-        );
+      const botNeedsTradeResponse = this.state.activeTrade && (
+        this.state.activeTrade.kind === "PORT_DEAL"
+          ? !!getPlayer(this.state, this.state.activeTrade.toPlayerId)?.isBot
+          : this.state.players.some(
+              (p) =>
+                p.isBot &&
+                p.id !== this.state.activeTrade.fromPlayerId &&
+                !this.state.activeTrade.declinedBy.includes(p.id)
+            )
+      );
 
       const active = getActivePlayer(this.state);
       const botNeedsRollOff = this.state.phase === "ROLL_OFF" &&
@@ -448,12 +451,16 @@ export class CatanRoom extends DurableObject {
         if (res.ok) changed = true;
       }
     } else if (this.state.activeTrade) {
-      const bot = this.state.players.find(
-        (p) =>
-          p.isBot &&
-          p.id !== this.state.activeTrade.fromPlayerId &&
-          !this.state.activeTrade.declinedBy.includes(p.id)
-      );
+      const bot = this.state.activeTrade.kind === "PORT_DEAL"
+        ? (getPlayer(this.state, this.state.activeTrade.toPlayerId)?.isBot
+            ? getPlayer(this.state, this.state.activeTrade.toPlayerId)
+            : null)
+        : this.state.players.find(
+            (p) =>
+              p.isBot &&
+              p.id !== this.state.activeTrade.fromPlayerId &&
+              !this.state.activeTrade.declinedBy.includes(p.id)
+          );
       if (bot) {
         const decision = evaluateBotTradeResponse(this.state, bot);
         if (decision) {

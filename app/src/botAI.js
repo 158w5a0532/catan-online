@@ -44,6 +44,30 @@ export function chooseBotDiscard(player) {
 export function evaluateBotTradeResponse(state, bot) {
   const trade = state.activeTrade;
   if (!trade || trade.fromPlayerId === bot.id) return null;
+
+  // Custom House Rule: Smart evaluation for Port-Sharing Deals
+  if (trade.kind === "PORT_DEAL") {
+    if (trade.toPlayerId !== bot.id) return null;
+    const feeCount = totalResources(trade.fee || {});
+    // Bots never grant port access for free (0-card favor is for human friends)
+    if (feeCount <= 0) return { type: "RESPOND_TRADE", accept: false };
+
+    const proposer = getPlayer(state, trade.fromPlayerId);
+    const proposerVP = proposer ? calculateVP(state, proposer, false) : 0;
+    const botVP = calculateVP(state, bot, true);
+
+    // Reject if the requester is close to winning (8+ VP)
+    if (proposerVP >= 8) return { type: "RESPOND_TRADE", accept: false };
+    // Reject if requester is comfortably ahead unless paying 2+ fee cards
+    if (proposerVP >= botVP + 3 && feeCount < 2) {
+      return { type: "RESPOND_TRADE", accept: false };
+    }
+
+    const gainsScarce = RESOURCES.some((r) => (trade.fee?.[r] || 0) > 0 && (bot.resources[r] || 0) <= 2);
+    const accept = feeCount >= 2 || gainsScarce || Math.random() < 0.8;
+    return { type: "RESPOND_TRADE", accept };
+  }
+
   if (trade.declinedBy.includes(bot.id)) return null;
 
   if (!canAfford(bot.resources, trade.want)) {

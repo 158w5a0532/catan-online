@@ -155,7 +155,7 @@ export function generateBoard() {
   const edges = [];
 
   function getOrCreateVertex(x, y) {
-    const key = `${Math.round(x * 10)},${Math.round(y * 10)}`;
+    const key = `${Math.round(x)},${Math.round(y)}`;
     if (vertexMap.has(key)) return vertexMap.get(key);
     const id = vertices.length;
     vertices.push({
@@ -353,6 +353,36 @@ export function addChat(state, player, text) {
     ts: Date.now(),
   });
   if (state.chat.length > 80) state.chat.shift();
+}
+
+export function addSystemChat(state, label, text, color = "#f59e0b") {
+  if (!state.chat) state.chat = [];
+  state.chat.push({
+    id: Date.now() + Math.random(),
+    playerId: null,
+    name: label,
+    color,
+    text: String(text || "").trim().slice(0, 260),
+    isSystem: true,
+    ts: Date.now(),
+  });
+  if (state.chat.length > 80) state.chat.shift();
+}
+
+function formatResSummary(resObj) {
+  const parts = [];
+  for (const r of RESOURCES) {
+    const amt = Number(resObj?.[r] || 0);
+    if (amt > 0) parts.push(`${amt} [${r}]`);
+  }
+  return parts.join(" + ");
+}
+
+export function playerOwnsPort(state, playerId, portType) {
+  if (!state?.board?.vertices) return false;
+  return state.board.vertices.some(
+    (v) => v.building?.playerId === playerId && v.port === portType
+  );
 }
 
 export function createPlayer({ id, token, name, isBot, colorIndex }) {
@@ -791,6 +821,51 @@ export function applyAction(state, playerId, action) {
   if (action.type === "RESPOND_TRADE") {
     if (!state.activeTrade) return { error: "No active trade offer." };
     if (state.activeTrade.fromPlayerId === playerId) return { error: "Cannot respond to your own trade." };
+
+    if (state.activeTrade.kind === "PORT_DEAL") {
+      if (state.activeTrade.toPlayerId !== playerId) {
+        return { error: "Only the port owner can respond to this port deal." };
+      }
+      const tr = state.activeTrade;
+      const proposer = getPlayer(state, tr.fromPlayerId);
+      const portLabel = tr.portType === "3:1" ? "3:1 Any" : `2:1 ${tr.portType}`;
+      if (action.accept) {
+        if (!proposer || !playerOwnsPort(state, playerId, tr.portType)) {
+          state.activeTrade = null;
+          return { error: "Port deal is no longer valid." };
+        }
+        const needed = emptyResources();
+        needed[tr.giveResource] += tr.rate;
+        for (const r of RESOURCES) needed[r] += (tr.fee?.[r] || 0);
+        if (!canAfford(proposer.resources, needed)) {
+          state.activeTrade = null;
+          return { error: `${proposer.name} no longer has those resources.` };
+        }
+        proposer.resources[tr.giveResource] -= tr.rate;
+        for (const r of RESOURCES) {
+          const fAmt = tr.fee?.[r] || 0;
+          if (fAmt > 0) {
+            proposer.resources[r] -= fAmt;
+            player.resources[r] += fAmt;
+          }
+        }
+        proposer.resources[tr.receiveResource] += 1;
+        const feeText = formatResSummary(tr.fee);
+        const feeClause = feeText ? ` (Fee to ${player.name}: ${feeText})` : ` (Free favor from ${player.name})`;
+        addLog(state, `⚓ ${player.name} accepted! ${proposer.name} used ${player.name}'s ${portLabel} port: ${tr.rate} ${tr.giveResource} → 1 ${tr.receiveResource}${feeText ? `, fee: ${feeText.replace(/\[|\]/g, "")}` : " (free)"}.`);
+        addSystemChat(state, "⚓ Port Deal", `${player.name} accepted! ${proposer.name} used ${player.name}'s ${portLabel} port: ${tr.rate} [${tr.giveResource}] → 1 [${tr.receiveResource}]${feeClause}.`, player.color);
+        addActivity(state, proposer, "⚓", `${proposer.name} used ${player.name}'s port!`);
+        state.activeTrade = null;
+        return { ok: true };
+      } else {
+        addLog(state, `⚓ ${player.name} declined ${proposer.name}'s ${portLabel} port request.`);
+        addSystemChat(state, "⚓ Port Deal", `${player.name} declined ${proposer.name}'s request to use their ${portLabel} port.`, "#94a3b8");
+        addActivity(state, player, "⚓", `${player.name} declined ${proposer.name}'s port deal`);
+        state.activeTrade = null;
+        return { ok: true };
+      }
+    }
+
     if (action.accept) {
       const proposer = getPlayer(state, state.activeTrade.fromPlayerId);
       if (!canAfford(proposer.resources, state.activeTrade.give)) {
@@ -800,6 +875,8 @@ export function applyAction(state, playerId, action) {
       if (!canAfford(player.resources, state.activeTrade.want)) {
         return { error: "You don't have the requested resources." };
       }
+      const giveTxt = formatResSummary(state.activeTrade.give);
+      const wantTxt = formatResSummary(state.activeTrade.want);
       for (const r of RESOURCES) {
         const g = state.activeTrade.give[r] || 0;
         const w = state.activeTrade.want[r] || 0;
@@ -807,6 +884,7 @@ export function applyAction(state, playerId, action) {
         player.resources[r] += g - w;
       }
       addLog(state, `${player.name} accepted ${proposer.name}'s trade offer!`);
+      addSystemChat(state, "🤝 Trade", `${proposer.name} & ${player.name} traded: ${giveTxt} ⇄ ${wantTxt}.`, player.color);
       addActivity(state, player, "🤝", `${player.name} traded with ${proposer.name}`);
       state.activeTrade = null;
       return { ok: true };
@@ -816,6 +894,8 @@ export function applyAction(state, playerId, action) {
       }
       addLog(state, `${player.name} declined the trade.`);
       if (state.activeTrade.declinedBy.length >= state.players.length - 1) {
+        const proposer = getPlayer(state, state.activeTrade.fromPlayerId);
+        addSystemChat(state, "🤝 Trade", `Everyone declined ${proposer?.name || "player"}'s trade offer.`, "#94a3b8");
         state.activeTrade = null;
       }
       return { ok: true };
@@ -1173,13 +1253,16 @@ export function applyAction(state, playerId, action) {
       if (player.resources[give] < rate) return { error: `Need ${rate} ${give} for this trade.` };
       player.resources[give] -= rate;
       player.resources[receive] += 1;
-      addLog(state, `${player.name} traded ${rate} ${give} for 1 ${receive} with the bank.`);
-      addActivity(state, player, "🏦", `${player.name} traded with the Bank`);
+      const via = rate === 2 ? " (2:1 Port)" : rate === 3 ? " (3:1 Port)" : " (Bank)";
+      addLog(state, `${player.name} traded ${rate} ${give} for 1 ${receive}${via}.`);
+      addSystemChat(state, "🏦 Bank", `${player.name} traded ${rate} [${give}] → 1 [${receive}]${via}.`, player.color);
+      addActivity(state, player, "🏦", `${player.name} traded ${rate} ${give} → 1 ${receive}`);
       return { ok: true };
     }
 
     case "OFFER_TRADE": {
       if (state.phase !== "MAIN") return { error: "Can only offer trades during main phase." };
+      if (state.activeTrade) return { error: "Cancel or wait for your current trade offer first." };
       const give = emptyResources();
       const want = emptyResources();
       let gSum = 0;
@@ -1196,19 +1279,77 @@ export function applyAction(state, playerId, action) {
       state.activeTrade = {
         id: Date.now(),
         createdAt: Date.now(),
+        kind: "PLAYER_TRADE",
         fromPlayerId: playerId,
         give,
         want,
         declinedBy: [],
       };
+      const giveTxt = formatResSummary(give);
+      const wantTxt = formatResSummary(want);
       addLog(state, `${player.name} proposed a player trade.`);
+      addSystemChat(state, "🤝 Offer", `${player.name} offers ${giveTxt} → wants ${wantTxt}.`, player.color);
+      addActivity(state, player, "🤝", `${player.name} proposed a trade`);
+      return { ok: true };
+    }
+
+    case "OFFER_PORT_DEAL": {
+      if (state.phase !== "MAIN") return { error: "Can only request a port deal during your main turn." };
+      if (state.activeTrade) return { error: "Cancel or wait for your current trade offer first." };
+      const { ownerId, portType, giveResource, receiveResource } = action;
+      if (!ownerId || ownerId === playerId) return { error: "Select another player's port." };
+      const owner = getPlayer(state, ownerId);
+      if (!owner) return { error: "Port owner not found." };
+      if (portType !== "3:1" && !RESOURCES.includes(portType)) return { error: "Invalid port type." };
+      if (!playerOwnsPort(state, ownerId, portType)) return { error: `${owner.name} does not own that port.` };
+
+      const rate = portType === "3:1" ? 3 : 2;
+      const actualGive = portType === "3:1" ? giveResource : portType;
+      if (!RESOURCES.includes(actualGive) || !RESOURCES.includes(receiveResource) || actualGive === receiveResource) {
+        return { error: "Pick valid Give and Get resources." };
+      }
+
+      const fee = emptyResources();
+      for (const r of RESOURCES) {
+        const amt = Math.max(0, Math.floor(Number(action.fee?.[r] || 0)));
+        fee[r] = amt;
+      }
+
+      const needed = emptyResources();
+      needed[actualGive] += rate;
+      for (const r of RESOURCES) needed[r] += fee[r];
+      if (!canAfford(player.resources, needed)) {
+        return { error: "You don't have enough cards for the port rate + fee." };
+      }
+
+      state.activeTrade = {
+        id: Date.now(),
+        createdAt: Date.now(),
+        kind: "PORT_DEAL",
+        fromPlayerId: playerId,
+        toPlayerId: ownerId,
+        portType,
+        rate,
+        giveResource: actualGive,
+        receiveResource,
+        fee,
+        declinedBy: [],
+      };
+      const portLabel = portType === "3:1" ? "3:1 Any" : `2:1 ${portType}`;
+      const feeTxt = formatResSummary(fee);
+      const feeNote = feeTxt ? ` offering ${feeTxt} fee` : " for free (0 fee)";
+      addLog(state, `⚓ ${player.name} asked to use ${owner.name}'s ${portLabel} port (${rate} ${actualGive} → 1 ${receiveResource}${feeTxt ? `, fee: ${feeTxt.replace(/\[|\]/g, "")}` : ", free"}).`);
+      addSystemChat(state, "⚓ Port Deal", `${player.name} asked ${owner.name} to use their ${portLabel} port (${rate} [${actualGive}] → 1 [${receiveResource}])${feeNote}.`, player.color);
+      addActivity(state, player, "⚓", `${player.name} asked to use ${owner.name}'s port`);
       return { ok: true };
     }
 
     case "CANCEL_TRADE": {
       if (state.activeTrade && state.activeTrade.fromPlayerId === playerId) {
+        const wasPort = state.activeTrade.kind === "PORT_DEAL";
         state.activeTrade = null;
-        addLog(state, `${player.name} cancelled the trade offer.`);
+        addLog(state, `${player.name} cancelled the ${wasPort ? "port deal request" : "trade offer"}.`);
+        addSystemChat(state, wasPort ? "⚓ Port Deal" : "🤝 Trade", `${player.name} cancelled the ${wasPort ? "port deal request" : "trade offer"}.`, "#94a3b8");
       }
       return { ok: true };
     }
