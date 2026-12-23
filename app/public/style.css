@@ -2217,34 +2217,22 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
 }
 
 /* =========================================================
-   V17 UPGRADES: 3-TAB TRADE UI (PINNED FOOTER), CHAT TRADE HIGHLIGHTS,
-   AND TABLET-ONLY IPAD ZOOM BOOST (ZERO CHANGES TO PHONES < 768px)
+   V17 UPGRADES: 3-TAB TRADE UI (PINNED FOOTER) + SYSTEM TRADE CHAT + IPAD-ONLY ZOOM BOOST
    ========================================================= */
 
-/* Highlighted System Trade Messages in Room Chat */
-.chat-msg-system {
-  background: rgba(245, 158, 11, 0.12);
+/* Highlighted Trade Announcements inside Room Chat */
+.chat-msg.chat-system {
+  background: rgba(245, 158, 11, 0.11);
   border-left: 3px solid var(--accent);
   border-radius: 6px;
   padding: 4px 7px;
-  font-size: 0.77rem;
+  font-size: 0.76rem;
+  color: #fef3c7;
 }
 
-.free-fee-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.2);
-  border: 1px solid rgba(245, 158, 11, 0.55);
-  color: #fde68a;
-  font-size: 0.74rem;
-  font-weight: 800;
-}
-
-/* 3-Tab Trade Bottom Sheet with Fixed Pinned Footer */
-.sheet-body-trade {
-  padding: 0;
+/* 3-Tab Trade Sheet with Pinned Bottom Action Bar (Never Off-Screen!) */
+.sheet-body.trade-sheet-body {
+  padding: 10px 14px 12px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2254,22 +2242,19 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  max-height: calc(82dvh - 54px);
+  flex: 1 1 auto;
 }
-.trade-tab-bar {
+.trade-tabs-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  padding: 10px 14px 8px;
-  background: #10192b;
-  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
   flex-shrink: 0;
 }
 .trade-tab-btn {
   padding: 8px 4px;
   font-size: 0.76rem;
-  font-weight: 800;
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--bg);
   color: var(--muted);
   border: 1.5px solid var(--border);
@@ -2278,106 +2263,76 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
   text-overflow: ellipsis;
 }
 .trade-tab-btn.active {
-  background: rgba(245, 158, 11, 0.18);
+  background: rgba(245, 158, 11, 0.2);
   color: #fde68a;
   border-color: var(--accent);
 }
-.trade-scroll-area {
+.trade-tab-scroll {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 12px 14px 10px;
   min-height: 0;
+  padding-right: 2px;
 }
-.trade-pinned-footer {
-  flex-shrink: 0;
-  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
-  background: #10192b;
-  border-top: 1.5px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.trade-status-note {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fde68a;
-  border-radius: 9px;
-  padding: 7px 10px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  margin-bottom: 10px;
-}
-.trade-step {
-  margin-bottom: 12px;
-}
-.trade-step-label {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  font-weight: 800;
-  margin-bottom: 7px;
-}
-.trade-5-grid {
+.trade-pick-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
-.trade-card-btn {
+.trade-pick-card {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 3px 5px;
-  border-radius: 10px;
+  padding: 7px 3px 6px;
+  border-radius: 11px;
   color: #ffffff;
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 0 rgba(2, 6, 23, 0.5);
   min-width: 0;
 }
-.trade-card-btn.can-afford {
-  border-color: rgba(74, 222, 128, 0.85);
+.trade-pick-card.can-afford {
+  border-color: #4ade80;
 }
-.trade-card-btn.cannot-afford {
+.trade-pick-card.short {
   opacity: 0.45;
 }
-.trade-card-btn.selected {
-  border-color: #fde047 !important;
-  box-shadow: 0 0 0 2px #fde047, 0 6px 14px rgba(245, 158, 11, 0.45);
+.trade-pick-card.selected {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.45), 0 4px 12px rgba(245, 158, 11, 0.45);
   transform: translateY(-2px);
 }
-.trade-card-btn .tc-art {
-  width: 100%;
-  max-width: 44px;
-  aspect-ratio: 1 / 1;
+.trade-pick-card .tp-img {
+  width: 38px;
+  height: 38px;
   border-radius: 7px;
   overflow: hidden;
   border: 1.5px solid rgba(255, 255, 255, 0.5);
-  margin: 2px 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.trade-card-btn .tc-art img {
+.trade-pick-card .tp-img img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
-.trade-card-btn .tc-name {
+.trade-pick-card .tp-name {
   font-size: 0.68rem;
   font-weight: 800;
+  margin-top: 3px;
   line-height: 1.1;
 }
-.trade-card-btn .tc-sub {
+.trade-pick-card .tp-rate {
   font-size: 0.62rem;
   font-weight: 700;
-  color: #fef3c7;
-  background: rgba(11, 19, 36, 0.65);
+  background: rgba(11, 19, 36, 0.72);
+  padding: 2px 5px;
   border-radius: 999px;
-  padding: 1px 6px;
   margin-top: 3px;
   white-space: nowrap;
 }
-.trade-card-btn .tc-have {
+.trade-pick-card .tp-badge {
   position: absolute;
   top: -6px;
   right: -5px;
@@ -2387,106 +2342,81 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
   border-radius: 999px;
   min-width: 20px;
   height: 20px;
-  font-size: 0.7rem;
-  font-weight: 900;
+  font-size: 0.72rem;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0 4px;
 }
-.trade-card-btn .tc-rate {
-  position: absolute;
-  top: -6px;
-  left: -4px;
-  background: var(--accent);
-  color: #111827;
-  border-radius: 6px;
-  padding: 1px 4px;
-  font-size: 0.6rem;
-  font-weight: 900;
-}
-.trade-exec-btn {
-  padding: 12px 14px;
-  font-size: 0.94rem;
-  border-radius: 11px;
-}
-.compact-tray {
-  margin-bottom: 0;
-  min-height: 36px;
-  padding: 6px 8px;
-}
-.trade-footer-btns {
-  display: grid;
-  grid-template-columns: 0.38fr 1fr;
-  gap: 8px;
-}
-.trade-footer-btns button {
-  padding: 10px 10px;
-  font-size: 0.86rem;
-}
-
-/* Opponent Port Selector */
-.opp-port-row {
+.port-owner-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.opp-port-pill {
+.port-owner-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
+  gap: 7px;
+  padding: 7px 11px;
   border-radius: 10px;
   background: var(--bg);
   color: var(--text);
   border: 1.5px solid var(--border);
   font-size: 0.78rem;
 }
-.opp-port-pill.selected {
+.port-owner-pill.selected {
   border-color: var(--accent);
   background: rgba(245, 158, 11, 0.18);
   color: #fde68a;
 }
-.opp-port-tag {
-  background: var(--panel-alt);
-  color: #fde68a;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 0.7rem;
-  font-weight: 800;
-}
-.port-locked-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+.port-rate-note {
   padding: 8px 10px;
   border-radius: 9px;
   font-size: 0.78rem;
-  margin-bottom: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-.port-locked-info.ok {
-  border-color: #22c55e;
-  color: #bbf7d0;
-}
-.port-locked-info.short {
-  border-color: #ef4444;
-  color: #fecaca;
-}
-.trade-empty-box {
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px 14px;
+}
+.port-rate-note.ok { border-color: #22c55e; color: #dcfce7; }
+.port-rate-note.warn { border-color: #f59e0b; color: #fde68a; }
+.trade-empty-note {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: 0.82rem;
   text-align: center;
 }
+.trade-pinned-footer {
+  flex-shrink: 0;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+.offer-tray.compact-tray {
+  min-height: 34px;
+  padding: 5px 8px;
+  margin-bottom: 7px;
+}
+.tray-ph {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.trade-footer-btns {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+.trade-action-main {
+  padding: 11px 12px;
+  font-size: 0.88rem;
+}
 
-/* =========================================================
-   TABLET-ONLY IPAD ZOOM BOOST (768px - 1024px)
-   Strictly scoped so mobile phones (< 768px) are 100% untouched!
-   ========================================================= */
+/* TABLET-ONLY (iPad / Android Tablet 768px - 1024px):
+   Slim bottom dock & header to reclaim ~70px vertical height for bigger board zoom.
+   Phones (< 768px) NEVER match this rule and stay 100% untouched! */
 @media (min-width: 768px) and (max-width: 1024px) {
   .topbar {
     padding: 4px 10px;
@@ -2495,16 +2425,15 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
     padding: 4px 10px;
   }
   .mobile-card-hand {
-    padding: 5px 10px 4px;
     gap: 8px;
+    padding: 5px 12px 3px;
   }
   .mobile-card-hand .res-card {
     flex-direction: row;
     justify-content: center;
     align-items: center;
     gap: 8px;
-    padding: 4px 10px;
-    border-radius: 9px;
+    padding: 4px 8px;
   }
   .mobile-card-hand .res-card .rc-art {
     width: 28px;
@@ -2513,31 +2442,93 @@ button:disabled { opacity: 0.38; cursor: not-allowed; }
     flex-shrink: 0;
   }
   .mobile-card-hand .res-card .rc-name {
-    font-size: 0.74rem;
     margin-top: 0;
+    font-size: 0.72rem;
   }
   .mobile-card-hand .res-card .rc-badge {
-    top: -6px;
+    top: -5px;
     right: -4px;
-    min-width: 20px;
-    height: 20px;
+    min-width: 19px;
+    height: 19px;
     font-size: 0.72rem;
   }
   .mobile-nav-bar {
-    padding: 4px 10px 6px;
     gap: 8px;
+    padding: 3px 12px 6px;
   }
   .m-primary-btn,
   .m-nav-btn {
     min-height: 38px;
-    padding: 5px 10px;
-  }
-  .m-nav-btn {
     flex-direction: row;
     gap: 6px;
-    font-size: 1rem;
+    padding: 5px 10px;
+    font-size: 0.92rem;
   }
   .m-nav-btn small {
     font-size: 0.78rem;
+    color: var(--text);
+  }
+}
+
+/* =========================================================
+   V18 UPGRADES: IN-GAME GROUP VOICE CALL UI + IPAD HINT PILL CLEANUP
+   ========================================================= */
+.voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.voice-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.voice-btn.voice-has-peers {
+  border-color: #22c55e;
+  background: rgba(22, 163, 74, 0.22);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+}
+.voice-btn.voice-live {
+  border-color: #22c55e;
+  background: rgba(22, 163, 74, 0.28);
+}
+.voice-btn.voice-muted {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.22);
+}
+.voice-btn.voice-leave {
+  border-color: #ef4444;
+  background: rgba(220, 38, 38, 0.25);
+}
+.voice-count {
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+.voice-tag {
+  font-size: 0.72rem;
+  margin-left: 3px;
+}
+.voice-tag.muted {
+  opacity: 0.65;
+}
+.player-card.voice-speaking,
+.m-player-chip.voice-speaking {
+  border-color: #22c55e !important;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.45), 0 0 12px rgba(34, 197, 94, 0.55);
+}
+
+/* Tablet-only (iPad / Android Tablet): nudge board hint down into bottom ocean so it clears bottom hexes */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .board-hint {
+    bottom: 8px;
+    padding: 4px 12px;
+    font-size: 0.74rem;
+    max-width: calc(100% - 210px);
   }
 }

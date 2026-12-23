@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Settlers Online</title>
-  <link rel="stylesheet" href="/style.css?v=17" />
+  <link rel="stylesheet" href="/style.css?v=18" />
 </head>
 <body>
   <!-- PRIVATE ACCESS PASSWORD GATE -->
@@ -110,6 +110,11 @@
       </div>
       <div class="topbar-right">
         <span id="conn-pill" class="conn-pill hidden">Reconnecting...</span>
+        <div id="voice-controls" class="voice-controls">
+          <button id="btn-voice-join" class="btn-icon-pill voice-btn" title="Join In-Game Group Voice Call">📞<span id="voice-count" class="voice-count hidden">0</span></button>
+          <button id="btn-voice-mute" class="btn-icon-pill voice-btn voice-live hidden" title="Mute / Unmute Mic">🎙️</button>
+          <button id="btn-voice-leave" class="btn-icon-pill voice-btn voice-leave hidden" title="Leave Voice Call">📵</button>
+        </div>
         <button id="btn-sound" class="btn-icon-pill" title="Toggle Sound Effects">🔊</button>
         <button id="btn-costs-guide" class="btn-icon-pill" title="Building Costs & Special Cards">📖</button>
         <button id="btn-game-menu" class="btn-icon-pill" title="Game Menu (Leave / Lobby / Bots)">⚙️</button>
@@ -222,9 +227,12 @@
     </div>
   </div>
 
+  <!-- REMOTE VOICE AUDIO RACK -->
+  <div id="voice-audio-rack" class="hidden" aria-hidden="true"></div>
+
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=17"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

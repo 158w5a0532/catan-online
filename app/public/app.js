@@ -57,11 +57,11 @@ const RES_SVG = {
 
 // Unique-per-SVG Gradient & Photo Pattern Defs (Zero duplicate IDs, zero SVG <filter> bugs)
 function isPortraitMobileBoard() {
-  return window.innerWidth <= 1024 && window.innerHeight > window.innerWidth;
+  return false;
 }
 
-function boardPt(x, y, portrait) {
-  return portrait ? { x: -y, y: x } : { x, y };
+function boardPt(x, y) {
+  return { x, y };
 }
 
 function getSnugPortPos(board, port) {
@@ -399,8 +399,28 @@ let lastProdAnimId = null;
 let soundEnabled = localStorage.getItem("settlers_sound") !== "off";
 let audioCtx = null;
 
+let voiceJoined = false;
+let voiceJoining = false;
+let voiceMuted = false;
+let voiceLocalStream = null;
+let voiceIceCache = null; // { servers, fetchedAt, roomCode }
+let voicePeersMap = new Map(); // playerId -> { playerId, muted }
+let voiceSpeakingIds = new Set();
+const voicePCs = new Map(); // remotePlayerId -> RTCPeerConnection
+const voicePendingIce = new Map(); // remotePlayerId -> RTCIceCandidateInit[]
+const voiceAudioEls = new Map(); // remotePlayerId -> HTMLAudioElement
+const voiceAnalysers = new Map(); // playerId -> { analyser, data, source }
+let voiceMeterCtx = null;
+let voiceMeterTimer = null;
+
+function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 function playSound(kind) {
   if (!soundEnabled) return;
+  if (voiceJoined && isIOSDevice()) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
@@ -517,6 +537,7 @@ function requestRollDice() {
 }
 
 function leaveCurrentRoom() {
+  leaveVoiceCall(false);
   intentionalClose = true;
   clearTimeout(reconnectTimer);
   clearInterval(heartbeatTimer);
@@ -579,16 +600,15 @@ let ws = null;
 let state = null;
 let buildMode = null;
 let openSheet = null; // null | "build" | "trade" | "cards" | "chat"
-let tradeTab = "bank"; // "bank" | "player" | "port"
-let bankGiveRes = null;
-let bankGetRes = null;
-let portOwnerId = null;
-let portTypeSel = null;
-let portGiveRes = null;
-let portGetRes = null;
-let portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+let tradeTab = "bank"; // "bank" | "players" | "port"
+let bankGivePick = null;
+let bankGetPick = null;
 let tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+let portDealKey = null; // `${ownerId}|${portType}`
+let portGivePick = null;
+let portGetPick = null;
+let portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardPick = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 let discardModalOpen = false;
 let stealModalOpen = false;
@@ -692,13 +712,13 @@ async function connectToRoom(name, roomCode) {
 }
 
 function openRoomSocket() {
-  if (!activeRoomCode || !authPassword) return;
+  const inviteTok = activeRoomCode ? (localStorage.getItem(`settlers_invite_${activeRoomCode}`) || "") : "";
+  if (!activeRoomCode || (!authPassword && !inviteTok)) return;
   clearTimeout(reconnectTimer);
   clearInterval(heartbeatTimer);
 
   const token = getOrCreateToken(activeRoomCode);
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const inviteTok = localStorage.getItem(`settlers_invite_${activeRoomCode}`) || "";
   const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(activeRoomCode)}/ws?name=${encodeURIComponent(activeRoomName)}&token=${encodeURIComponent(token)}&pass=${encodeURIComponent(authPassword)}&invite=${encodeURIComponent(inviteTok)}`;
 
   ws = new WebSocket(wsUrl);
@@ -710,10 +730,17 @@ function openRoomSocket() {
         ws.send(JSON.stringify({ type: "PING" }));
       }
     }, 25000);
+    if (voiceJoined && voiceLocalStream && state?.phase !== "LOBBY") {
+      send({ type: "VOICE_JOIN", muted: voiceMuted });
+    }
   };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "PONG") return;
+    if (msg.type === "VOICE_STATE") { handleVoiceState(msg.peers || []); return; }
+    if (msg.type === "VOICE_OFFER") { handleVoiceOffer(msg); return; }
+    if (msg.type === "VOICE_ANSWER") { handleVoiceAnswer(msg); return; }
+    if (msg.type === "VOICE_ICE") { handleVoiceIce(msg); return; }
     if (msg.type === "ERROR") { showToast(msg.message); playSound("alert"); return; }
     if (msg.type === "STATE") {
       rollInFlight = false;
@@ -793,6 +820,10 @@ window.addEventListener("resize", () => {
     localStorage.setItem("settlers_sound", soundEnabled ? "on" : "off");
     soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
   };
+
+  if ($("btn-voice-join")) $("btn-voice-join").onclick = () => joinVoiceCall();
+  if ($("btn-voice-mute")) $("btn-voice-mute").onclick = () => toggleVoiceMute();
+  if ($("btn-voice-leave")) $("btn-voice-leave").onclick = () => leaveVoiceCall(true);
 
   // Private Password Gate logic
   $("auth-form").onsubmit = async (e) => {
@@ -902,6 +933,7 @@ function getMe() { return state.players.find((p) => p.id === state.youId); }
 function getActive() { return state.players[state.turnIndex]; }
 
 function resetClientMatchState() {
+  leaveVoiceCall(false);
   stopDiceAnimation();
   buildMode = null;
   discardModalOpen = false;
@@ -1002,7 +1034,7 @@ function renderLobbyBoard() {
   }
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-272 -270 544 540" : "-270 -272 540 544");
+  svg.setAttribute("viewBox", portrait ? "-274 -272 548 544" : "-270 -272 540 544");
 
   const R = 60;
   let html = getHexPatternsDefs("lobby", portrait);
@@ -1137,13 +1169,18 @@ function renderGame() {
     const lr = state.longestRoadPlayerId === p.id ? "🛤️" : "";
     const la = state.largestArmyPlayerId === p.id ? "⚔️" : "";
 
+    const vPeer = voicePeersMap.get(p.id);
+    const vBadge = vPeer ? `<span class="voice-tag ${vPeer.muted ? "muted" : ""}" title="${vPeer.muted ? "Muted in Voice" : "In Voice Call"}">${vPeer.muted ? "🔇" : "🎙️"}</span>` : "";
+    const isSpk = voiceSpeakingIds.has(p.id);
+
     const card = document.createElement("div");
-    card.className = `player-card ${isAct ? "active-turn" : ""}`;
+    card.dataset.playerCard = p.id;
+    card.className = `player-card ${isAct ? "active-turn" : ""} ${isSpk ? "voice-speaking" : ""}`;
     const isOfflineHuman = !p.isBot && !p.connected;
     const canTakeover = isOfflineHuman && state.youId === state.hostId;
     card.innerHTML = `
       <div class="player-head">
-        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""} ${lr}${la}${isOfflineHuman ? '<span class="offline-tag">Offline</span>' : ""}</span>
+        <span><span class="color-dot" style="background:${p.color};margin-right:6px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""} ${lr}${la}${vBadge}${isOfflineHuman ? '<span class="offline-tag">Offline</span>' : ""}</span>
         <strong>${p.vpVisible} VP</strong>
       </div>
       <div class="player-stats">
@@ -1160,13 +1197,14 @@ function renderGame() {
     pp.appendChild(card);
 
     const chip = document.createElement("div");
-    chip.className = `m-player-chip ${isAct ? "active-turn" : ""}`;
+    chip.dataset.playerChip = p.id;
+    chip.className = `m-player-chip ${isAct ? "active-turn" : ""} ${isSpk ? "voice-speaking" : ""}`;
     chip.innerHTML = `
       <span class="color-dot" style="background:${p.color}"></span>
       <span>${escapeHtml(p.name)}</span>
       <span class="vp-num">${p.vpVisible}VP</span>
       <span style="color:var(--muted)">🃏${p.resourceCount}</span>
-      ${lr}${la}
+      ${lr}${la}${vBadge}
       ${isOfflineHuman ? '<span class="offline-tag">Off</span>' : ""}
       ${canTakeover ? `<button class="m-takeover-btn" data-mtk="${p.id}">🤖 Bot</button>` : ""}
     `;
@@ -1229,7 +1267,7 @@ function renderGame() {
   $("desktop-resources").innerHTML = handHtml;
   $("mobile-resources").innerHTML = handHtml;
 
-  // Tap any owned resource card in your hand -> opens Trade on Bank tab if affordable, else Players tab!
+  // Tap any owned resource card in your hand -> opens Trade pre-selected
   document.querySelectorAll("[data-quick-trade]").forEach((el) => {
     el.onclick = () => {
       if (!inMain) return;
@@ -1237,9 +1275,9 @@ function renderGame() {
       resetTradeDraft();
       if (me.resources[r] >= getMyPortRate(r)) {
         tradeTab = "bank";
-        bankGiveRes = r;
+        bankGivePick = r;
       } else {
-        tradeTab = "player";
+        tradeTab = "players";
         if (me.resources[r] > 0) tradeGive[r] = 1;
       }
       openBottomSheet("trade");
@@ -1327,6 +1365,7 @@ function renderGame() {
 
   updateTurnAlert(me, isMyTurn);
   updateActivityBanners();
+  updateVoiceUi();
   renderBoard(isMyTurn);
 }
 
@@ -1514,10 +1553,11 @@ function renderChatHtml() {
   if (chats.length === 0) {
     return `<div style="color:var(--muted);font-size:0.78rem">No messages yet. Say hi or negotiate a trade!</div>`;
   }
-  return chats.map((m) => {
-    const sysCls = m.isSystem ? " chat-msg-system" : "";
-    return `<div class="chat-msg${sysCls}"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${formatChatTextWithIcons(m.text)}</div>`;
-  }).join("");
+  return chats.map((m) =>
+    m.isSystem
+      ? `<div class="chat-msg chat-system" style="border-left-color:${m.color || "#f59e0b"}">${formatChatTextWithIcons(m.text)}</div>`
+      : `<div class="chat-msg"><span class="chat-author" style="color:${m.color}">${escapeHtml(m.name)}:</span>${formatChatTextWithIcons(m.text)}</div>`
+  ).join("");
 }
 
 function renderFloatingTrade() {
@@ -1528,28 +1568,29 @@ function renderFloatingTrade() {
   const fromP = state.players.find((p) => p.id === tr.fromPlayerId);
   box.classList.remove("hidden");
 
-  if (tr.kind === "PORT_DEAL") {
-    const ownerP = state.players.find((p) => p.id === tr.toPlayerId);
+  if (tr.kind === "port") {
+    const ownerP = state.players.find((p) => p.id === tr.portOwnerId);
     const portLabel = tr.portType === "3:1" ? "3:1 Any" : `2:1 ${RES_LABELS[tr.portType]}`;
-    const bankGiveChip = costChipsHtml({ [tr.giveResource]: tr.rate });
-    const bankGetChip = costChipsHtml({ [tr.receiveResource]: 1 });
-    const feeEntries = Object.fromEntries(RESOURCES.filter((r) => (tr.fee?.[r] || 0) > 0).map((r) => [r, tr.fee[r]]));
-    const hasFee = Object.keys(feeEntries).length > 0;
-    const feeChips = hasFee ? costChipsHtml(feeEntries) : `<span class="free-fee-badge">0 cards (Free)</span>`;
+    const feeObj = Object.fromEntries(RESOURCES.filter((r) => (tr.fee?.[r] || 0) > 0).map((r) => [r, tr.fee[r]]));
+    const feeChips = Object.keys(feeObj).length
+      ? costChipsHtml(feeObj)
+      : `<span class="mini-pill" style="border:1px solid var(--border)">Free (0 cards)</span>`;
+    const bankGiveChip = costChipsHtml({ [tr.bankGive]: tr.rate });
+    const bankGetChip = costChipsHtml({ [tr.receive]: 1 });
 
     if (tr.fromPlayerId === state.youId) {
       box.innerHTML = `
-        <strong>⚓ Port Deal Sent to ${escapeHtml(ownerP?.name || "Owner")} (Waiting...)</strong>
-        <div class="trade-visual-row"><span>Bank:</span>${bankGiveChip}<span>→</span>${bankGetChip}</div>
-        <div class="trade-visual-row"><span>Fee to ${escapeHtml(ownerP?.name || "Owner")}:</span>${feeChips}</div>
+        <strong>⚓ Port Request to ${escapeHtml(ownerP?.name || "Owner")} (Waiting...)</strong>
+        <div class="trade-visual-row"><span>${portLabel}:</span>${bankGiveChip}<span>→</span>${bankGetChip}</div>
+        <div class="trade-visual-row"><span>Owner Fee:</span>${feeChips}</div>
         <div class="trade-actions-row"><button class="btn-danger" id="ft-cancel">Cancel Request</button></div>
       `;
       $("ft-cancel").onclick = () => send({ type: "CANCEL_TRADE" });
-    } else if (tr.toPlayerId === state.youId) {
+    } else if (tr.portOwnerId === state.youId) {
       box.innerHTML = `
-        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} wants your ${portLabel} Port</strong>
+        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} Wants Your ${portLabel} Port</strong>
         <div class="trade-visual-row"><span>You Get (Fee):</span>${feeChips}</div>
-        <div class="trade-visual-row" style="font-size:0.75rem;color:var(--muted)"><span>You Give: <strong>Nothing</strong> (Bank trades ${tr.rate} ${RES_LABELS[tr.giveResource]} → 1 ${RES_LABELS[tr.receiveResource]})</span></div>
+        <div class="trade-visual-row" style="font-size:0.74rem;color:var(--muted)"><span>Bank trade:</span>${bankGiveChip}<span>→</span>${bankGetChip}<span>(You give 0)</span></div>
         <div class="trade-actions-row">
           <button class="btn-success" id="ft-accept">Accept</button>
           <button class="btn-secondary" id="ft-decline">Decline</button>
@@ -1559,8 +1600,8 @@ function renderFloatingTrade() {
       $("ft-decline").onclick = () => send({ type: "RESPOND_TRADE", accept: false });
     } else {
       box.innerHTML = `
-        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} asked ${escapeHtml(ownerP?.name || "Owner")} for ${portLabel} Port</strong>
-        <div class="trade-visual-row"><span>Fee:</span>${feeChips}</div>
+        <strong>⚓ ${escapeHtml(fromP?.name || "Player")} → ${escapeHtml(ownerP?.name || "Owner")}'s ${portLabel} Port</strong>
+        <div class="trade-visual-row"><span>Fee:</span>${feeChips}<span>• Waiting...</span></div>
       `;
     }
     return;
@@ -1594,33 +1635,34 @@ function renderFloatingTrade() {
   }
 }
 
-// --- BOTTOM SHEET CONTROLLER (BUILD / 3-TAB TRADE / CARDS / CHAT) ---
+// --- BOTTOM SHEET CONTROLLER (BUILD / TAP-TO-TRADE / CARDS / CHAT) ---
 function resetTradeDraft() {
-  bankGiveRes = null;
-  bankGetRes = null;
-  portGiveRes = null;
-  portGetRes = null;
-  portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  bankGivePick = null;
+  bankGetPick = null;
   tradeGive = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
   tradeWant = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  portDealKey = null;
+  portGivePick = null;
+  portGetPick = null;
+  portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
 }
 
-function getOpponentOwnedPorts() {
-  if (!state?.board?.vertices) return [];
+function getOpponentPorts() {
+  if (!state?.board) return [];
   const seen = new Set();
   const list = [];
   for (const v of state.board.vertices) {
     if (!v.building || !v.port || v.building.playerId === state.youId) continue;
-    const key = `${v.building.playerId}:${v.port}`;
+    const key = `${v.building.playerId}|${v.port}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const owner = state.players.find((p) => p.id === v.building.playerId);
     if (!owner) continue;
     list.push({
+      key,
       ownerId: owner.id,
       ownerName: owner.name,
       ownerColor: owner.color,
-      isBot: owner.isBot,
       portType: v.port,
       rate: v.port === "3:1" ? 3 : 2,
       label: v.port === "3:1" ? "3:1 Any" : `2:1 ${RES_LABELS[v.port]}`,
@@ -1653,9 +1695,8 @@ function renderSheetContent(force = false) {
   const isMyTurn = active && active.id === state.youId;
   const inMain = isMyTurn && state.phase === "MAIN";
   const body = $("sheet-body");
+  if (openSheet !== "trade") body.classList.remove("trade-sheet-body");
   const prevScroll = body.scrollTop;
-
-  body.classList.toggle("sheet-body-trade", openSheet === "trade");
 
   if (openSheet === "build") {
     const key = JSON.stringify(["build", me.resources, inMain, buildMode, state.devDeckCount]);
@@ -1669,15 +1710,16 @@ function renderSheetContent(force = false) {
     bindBuildButtons(body);
     body.scrollTop = prevScroll;
   } else if (openSheet === "trade") {
-    const oppPorts = getOpponentOwnedPorts();
+    const oppPorts = getOpponentPorts();
     const key = JSON.stringify([
       "trade", tradeTab, me.resources, inMain, state.activeTrade,
-      bankGiveRes, bankGetRes, portOwnerId, portTypeSel, portGiveRes, portGetRes, portFee,
-      tradeGive, tradeWant, oppPorts.length,
+      bankGivePick, bankGetPick, tradeGive, tradeWant,
+      portDealKey, portGivePick, portGetPick, portFee, oppPorts.map((p) => p.key)
     ]);
     if (!force && key === lastSheetRenderKey) return;
     lastSheetRenderKey = key;
     $("sheet-title").textContent = "🤝 Trade Center";
+    body.classList.add("trade-sheet-body");
     renderTapTradeSheet(body, me, inMain, oppPorts);
   } else if (openSheet === "cards") {
     const key = JSON.stringify(["cards", me.devCards, isMyTurn, state.phase, state.turnNumber, state.longestRoadPlayerId, state.largestArmyPlayerId, state.devDeckCount]);
@@ -1697,6 +1739,7 @@ function renderSheetContent(force = false) {
     const existingList = $("sheet-chat-list");
     const existingLog = $("sheet-log-list");
     if (!force && existingList && existingLog) {
+      // Update messages & log in-place so typing in #sheet-chat-input is NEVER wiped!
       existingList.innerHTML = renderChatHtml();
       existingList.scrollTop = existingList.scrollHeight;
       existingLog.innerHTML = state.log.slice(-25).map((l) => `<div class="log-entry">${escapeHtml(l.text)}</div>`).join("");
@@ -1746,256 +1789,256 @@ function renderSheetContent(force = false) {
   }
 }
 
-function renderTapTradeSheet(body, me, inMain, oppPorts) {
-  const portBadge = oppPorts.length > 0 ? ` (${oppPorts.length})` : "";
-  let scrollHtml = "";
+function renderTapTradeSheet(body, me, inMain, oppPorts = []) {
+  const prevScrollEl = body.querySelector(".trade-tab-scroll");
+  const savedTabScroll = prevScrollEl ? prevScrollEl.scrollTop : 0;
+
+  // Validate selections against current hand
+  if (bankGivePick && me.resources[bankGivePick] < getMyPortRate(bankGivePick)) {
+    bankGivePick = null;
+  }
+  if (bankGivePick && bankGetPick === bankGivePick) bankGetPick = null;
+
+  const tabsHtml = `
+    <div class="trade-tabs-bar">
+      <button type="button" class="trade-tab-btn ${tradeTab === "bank" ? "active" : ""}" data-ttab="bank">🏦 Bank / Port</button>
+      <button type="button" class="trade-tab-btn ${tradeTab === "players" ? "active" : ""}" data-ttab="players">🤝 Players</button>
+      <button type="button" class="trade-tab-btn ${tradeTab === "port" ? "active" : ""}" data-ttab="port">⚓ Player's Port${oppPorts.length ? ` (${oppPorts.length})` : ""}</button>
+    </div>
+  `;
+
+  let contentHtml = "";
   let footerHtml = "";
 
   if (!inMain) {
-    scrollHtml += `<div class="trade-status-note">You can trade during your main turn after rolling the dice.</div>`;
-  }
-
-  // ===================== TAB 1: BANK / MY PORT =====================
-  if (tradeTab === "bank") {
-    // Auto-clear selection if player no longer has enough cards for bankGiveRes
-    if (bankGiveRes && me.resources[bankGiveRes] < getMyPortRate(bankGiveRes)) {
-      bankGiveRes = null;
-    }
+    contentHtml = `<div class="trade-empty-note">You can trade during your main turn after rolling the dice.</div>`;
+    footerHtml = `<div class="trade-pinned-footer"><button type="button" class="btn-secondary full-width" id="tr-close-wait">Close</button></div>`;
+  } else if (tradeTab === "bank") {
     const giveCardsHtml = RESOURCES.map((r) => {
       const rate = getMyPortRate(r);
       const have = me.resources[r] || 0;
-      const canDo = have >= rate;
-      const isSel = bankGiveRes === r;
-      const rateTag = canDo ? `Give ${rate}` : `Need ${rate}`;
-      const portTag = rate === 2 ? "2:1" : rate === 3 ? "3:1" : "4:1";
-      return `<button type="button" class="trade-card-btn bg-${r} ${canDo ? "can-afford" : "cannot-afford"} ${isSel ? "selected" : ""}" data-bgive="${r}" ${!canDo ? "disabled" : ""}>
-        <span class="tc-have">${have}</span>
-        <span class="tc-rate">${portTag}</span>
-        <span class="tc-art">${renderResArt(r)}</span>
-        <span class="tc-name">${RES_LABELS[r]}</span>
-        <span class="tc-sub">${rateTag}</span>
+      const can = have >= rate;
+      const sel = bankGivePick === r;
+      return `<button type="button" class="trade-pick-card bg-${r} ${can ? "can-afford" : "short"} ${sel ? "selected" : ""}" data-bgive="${r}" ${!can ? "disabled" : ""}>
+        <span class="tp-badge">${have}</span>
+        <span class="tp-img">${renderResArt(r)}</span>
+        <span class="tp-name">${RES_LABELS[r]}</span>
+        <span class="tp-rate">${can ? `Give ${rate}` : `Need ${rate}`}</span>
       </button>`;
     }).join("");
 
     const getCardsHtml = RESOURCES.map((r) => {
-      const isSame = bankGiveRes === r;
-      const isSel = bankGetRes === r;
-      return `<button type="button" class="trade-card-btn bg-${r} ${isSel ? "selected" : ""}" data-bget="${r}" ${isSame ? "disabled" : ""}>
-        <span class="tc-art">${renderResArt(r)}</span>
-        <span class="tc-name">${RES_LABELS[r]}</span>
-        <span class="tc-sub">Get 1</span>
+      const disabled = !bankGivePick || r === bankGivePick;
+      const sel = bankGetPick === r;
+      return `<button type="button" class="trade-pick-card bg-${r} ${sel ? "selected" : ""}" data-bget="${r}" ${disabled ? "disabled" : ""}>
+        <span class="tp-img">${renderResArt(r)}</span>
+        <span class="tp-name">${RES_LABELS[r]}</span>
+        <span class="tp-rate">Get 1</span>
       </button>`;
     }).join("");
 
-    scrollHtml += `
-      <div class="trade-step">
-        <div class="trade-step-label">1. Tap Resource You Give (Your Best Bank/Port Rate)</div>
-        <div class="trade-5-grid">${giveCardsHtml}</div>
+    const ready = !!(bankGivePick && bankGetPick && bankGivePick !== bankGetPick && me.resources[bankGivePick] >= getMyPortRate(bankGivePick));
+    const rate = bankGivePick ? getMyPortRate(bankGivePick) : 4;
+    const btnText = ready
+      ? `🏦 Trade ${rate} ${RES_LABELS[bankGivePick]} → Get 1 ${RES_LABELS[bankGetPick]}`
+      : (bankGivePick ? `Tap 1 Card You Want to Get` : `Tap a Highlighted Card to Give`);
+
+    contentHtml = `
+      <div class="trade-section">
+        <div class="trade-section-label">1. Tap Resource to Give (Your Rate Shown)</div>
+        <div class="trade-pick-grid">${giveCardsHtml}</div>
       </div>
-      <div class="trade-step">
-        <div class="trade-step-label">2. Tap 1 Card You Want From Bank</div>
-        <div class="trade-5-grid">${getCardsHtml}</div>
+      <div class="trade-section" style="margin-bottom:4px">
+        <div class="trade-section-label">2. Tap 1 Resource You Want from Bank</div>
+        <div class="trade-pick-grid">${getCardsHtml}</div>
       </div>
     `;
-
-    const ready = inMain && bankGiveRes && bankGetRes && bankGiveRes !== bankGetRes && me.resources[bankGiveRes] >= getMyPortRate(bankGiveRes);
-    const rateNow = bankGiveRes ? getMyPortRate(bankGiveRes) : 4;
-    const btnLabel = ready
-      ? `🏦 Trade ${rateNow} ${RES_LABELS[bankGiveRes]} → Get 1 ${RES_LABELS[bankGetRes]}`
-      : (!inMain ? "Wait for your Main Turn" : (!bankGiveRes ? "Step 1: Pick a card to Give" : "Step 2: Pick a card to Get"));
-
     footerHtml = `
-      <button type="button" class="btn-primary full-width trade-exec-btn" id="btn-exec-bank" ${!ready ? "disabled" : ""}>${btnLabel}</button>
+      <div class="trade-pinned-footer">
+        <button type="button" class="btn-primary full-width trade-action-main" id="tr-bank-exec" ${!ready ? "disabled" : ""}>${btnText}</button>
+      </div>
     `;
-  }
-
-  // ===================== TAB 2: PLAYERS =====================
-  else if (tradeTab === "player") {
+  } else if (tradeTab === "players") {
     const ownedResources = RESOURCES.filter((r) => me.resources[r] > 0);
     const giveButtonsHtml = ownedResources.length === 0
-      ? `<span style="color:var(--muted);font-size:0.8rem">You have no resource cards to give right now.</span>`
+      ? `<div class="trade-empty-note" style="padding:10px">You have no cards in hand to offer right now.</div>`
       : ownedResources.map((r) => {
           const left = me.resources[r] - tradeGive[r];
-          return `<button type="button" class="trade-card-btn bg-${r} ${tradeGive[r] > 0 ? "selected" : ""}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
-            <span class="tc-have">${left}</span>
-            <span class="tc-art">${renderResArt(r)}</span>
-            <span class="tc-name">${RES_LABELS[r]}</span>
-            <span class="tc-sub">${tradeGive[r] > 0 ? `Giving ${tradeGive[r]}` : "Tap +1"}</span>
+          return `<button type="button" class="trade-pick-card bg-${r} ${tradeGive[r] > 0 ? "selected" : ""}" data-add-give="${r}" ${left <= 0 ? "disabled" : ""}>
+            <span class="tp-badge">${left}</span>
+            <span class="tp-img">${renderResArt(r)}</span>
+            <span class="tp-name">${RES_LABELS[r]}</span>
+            <span class="tp-rate">${tradeGive[r] > 0 ? `Giving ${tradeGive[r]}` : "+1 Give"}</span>
           </button>`;
         }).join("");
 
     const wantButtonsHtml = RESOURCES.map((r) =>
-      `<button type="button" class="trade-card-btn bg-${r} ${tradeWant[r] > 0 ? "selected" : ""}" data-add-want="${r}">
-        <span class="tc-art">${renderResArt(r)}</span>
-        <span class="tc-name">${RES_LABELS[r]}</span>
-        <span class="tc-sub">${tradeWant[r] > 0 ? `Want ${tradeWant[r]}` : "Tap +1"}</span>
+      `<button type="button" class="trade-pick-card bg-${r} ${tradeWant[r] > 0 ? "selected" : ""}" data-add-want="${r}">
+        <span class="tp-img">${renderResArt(r)}</span>
+        <span class="tp-name">${RES_LABELS[r]}</span>
+        <span class="tp-rate">${tradeWant[r] > 0 ? `Want ${tradeWant[r]}` : "+1 Want"}</span>
       </button>`
     ).join("");
-
-    scrollHtml += `
-      <div class="trade-step">
-        <div class="trade-step-label">1. Tap Cards You Give (From Your Hand)</div>
-        <div class="trade-5-grid">${giveButtonsHtml}</div>
-      </div>
-      <div class="trade-step">
-        <div class="trade-step-label">2. Tap Cards You Want</div>
-        <div class="trade-5-grid">${wantButtonsHtml}</div>
-      </div>
-    `;
 
     const givePills = RESOURCES.filter((r) => tradeGive[r] > 0)
       .map((r) => `<span class="offer-pill bg-${r}" data-rem-give="${r}">${tradeGive[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
     const wantPills = RESOURCES.filter((r) => tradeWant[r] > 0)
       .map((r) => `<span class="offer-pill bg-${r}" data-rem-want="${r}">${tradeWant[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
+
     const hasGive = RESOURCES.some((r) => tradeGive[r] > 0);
     const hasWant = RESOURCES.some((r) => tradeWant[r] > 0);
-    const canSend = inMain && hasGive && hasWant && !state.activeTrade;
 
-    footerHtml = `
-      <div class="offer-tray compact-tray">
-        ${givePills || '<span style="color:var(--muted);font-size:0.75rem">Give...</span>'}
-        <span style="color:var(--accent);font-weight:800">⇄</span>
-        ${wantPills || '<span style="color:var(--muted);font-size:0.75rem">Want...</span>'}
+    contentHtml = `
+      <div class="trade-section">
+        <div class="trade-section-label">1. Tap Cards You Give (from your hand)</div>
+        <div class="trade-pick-grid">${giveButtonsHtml}</div>
       </div>
-      <div class="trade-footer-btns">
-        <button type="button" class="btn-secondary" id="tr-clear">Clear</button>
-        <button type="button" class="btn-primary" id="tr-send" ${!canSend ? "disabled" : ""}>${state.activeTrade ? "Trade Pending..." : "🤝 Send to Players"}</button>
+      <div class="trade-section" style="margin-bottom:4px">
+        <div class="trade-section-label">2. Tap Cards You Want</div>
+        <div class="trade-pick-grid">${wantButtonsHtml}</div>
       </div>
     `;
-  }
-
-  // ===================== TAB 3: USE ANOTHER PLAYER'S PORT =====================
-  else if (tradeTab === "port") {
-    if (oppPorts.length === 0) {
-      scrollHtml += `
-        <div class="trade-empty-box">
-          <div style="font-size:1.6rem;margin-bottom:6px">⚓</div>
-          <strong>No opponent owns a port yet</strong>
-          <p class="subtitle" style="margin:6px 0 0">Once another player builds a settlement on a 2:1 or 3:1 coastal port, you can ask to use their port here for an agreed fee (or free if they accept).</p>
+    footerHtml = `
+      <div class="trade-pinned-footer">
+        <div class="offer-tray compact-tray">
+          ${givePills || '<span class="tray-ph">Give...</span>'}
+          <span style="color:var(--accent);font-weight:900">⇄</span>
+          ${wantPills || '<span class="tray-ph">Want...</span>'}
         </div>
-      `;
-      footerHtml = `<button type="button" class="btn-secondary full-width" disabled>No Opponent Ports Available</button>`;
+        <div class="trade-footer-btns">
+          <button type="button" class="btn-secondary" id="tr-clear">Clear</button>
+          <button type="button" class="btn-primary trade-action-main" id="tr-send" ${!(hasGive && hasWant && !state.activeTrade) ? "disabled" : ""}>${state.activeTrade ? "Trade Pending..." : "🤝 Send to Players"}</button>
+        </div>
+      </div>
+    `;
+  } else if (tradeTab === "port") {
+    if (oppPorts.length === 0) {
+      contentHtml = `<div class="trade-empty-note">No other player owns a coastal port yet. Once someone builds on a 2:1 or 3:1 port, you can request to use it here.</div>`;
+      footerHtml = `<div class="trade-pinned-footer"><button type="button" class="btn-secondary full-width" id="tr-close-wait">Close</button></div>`;
     } else {
-      // Keep selection valid or auto-pick first available port
-      let selPort = oppPorts.find((p) => p.ownerId === portOwnerId && p.portType === portTypeSel);
+      // Auto-select first port if none chosen or previous disappeared
+      let selPort = oppPorts.find((p) => p.key === portDealKey);
       if (!selPort) {
         selPort = oppPorts[0];
-        portOwnerId = selPort.ownerId;
-        portTypeSel = selPort.portType;
-        portGiveRes = selPort.portType === "3:1" ? null : selPort.portType;
-        portGetRes = null;
+        portDealKey = selPort.key;
+        portGivePick = selPort.portType === "3:1" ? null : selPort.portType;
+        portGetPick = null;
         portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
       }
       if (selPort.portType !== "3:1") {
-        portGiveRes = selPort.portType;
-      } else if (portGiveRes && (me.resources[portGiveRes] || 0) < 3) {
-        portGiveRes = null;
+        portGivePick = selPort.portType;
+      }
+      if (portGivePick && me.resources[portGivePick] < selPort.rate) {
+        if (selPort.portType === "3:1") portGivePick = null;
+      }
+      if (portGivePick && portGetPick === portGivePick) portGetPick = null;
+
+      // Clamp fee against remaining cards after bank cost
+      for (const r of RESOURCES) {
+        const reserved = r === portGivePick ? selPort.rate : 0;
+        const maxFee = Math.max(0, (me.resources[r] || 0) - reserved);
+        if (portFee[r] > maxFee) portFee[r] = maxFee;
       }
 
-      const portPillsHtml = oppPorts.map((p) => {
-        const isSel = p.ownerId === selPort.ownerId && p.portType === selPort.portType;
-        return `<button type="button" class="opp-port-pill ${isSel ? "selected" : ""}" data-oport-owner="${p.ownerId}" data-oport-type="${p.portType}">
+      const portButtonsHtml = oppPorts.map((p) => `
+        <button type="button" class="port-owner-pill ${p.key === selPort.key ? "selected" : ""}" data-pdeal="${escapeHtml(p.key)}">
           <span class="color-dot" style="background:${p.ownerColor}"></span>
-          <strong>${escapeHtml(p.ownerName)}</strong>
-          <span class="opp-port-tag">${p.label}</span>
-        </button>`;
-      }).join("");
+          <span><strong>${escapeHtml(p.ownerName)}</strong> • ${p.label}</span>
+        </button>
+      `).join("");
 
-      // Step 1b (for 3:1 ports): pick which resource to put 3 of into Bank
-      let bankInputHtml = "";
+      let stepBankGiveHtml = "";
       if (selPort.portType === "3:1") {
-        const p3Cards = RESOURCES.map((r) => {
+        const gCards = RESOURCES.map((r) => {
           const have = me.resources[r] || 0;
-          const canDo = have >= 3;
-          const isSel = portGiveRes === r;
-          return `<button type="button" class="trade-card-btn bg-${r} ${canDo ? "can-afford" : "cannot-afford"} ${isSel ? "selected" : ""}" data-pgive="${r}" ${!canDo ? "disabled" : ""}>
-            <span class="tc-have">${have}</span>
-            <span class="tc-art">${renderResArt(r)}</span>
-            <span class="tc-name">${RES_LABELS[r]}</span>
-            <span class="tc-sub">${canDo ? "Give 3" : "Need 3"}</span>
+          const can = have >= 3;
+          const sel = portGivePick === r;
+          return `<button type="button" class="trade-pick-card bg-${r} ${can ? "can-afford" : "short"} ${sel ? "selected" : ""}" data-pgive="${r}" ${!can ? "disabled" : ""}>
+            <span class="tp-badge">${have}</span>
+            <span class="tp-img">${renderResArt(r)}</span>
+            <span class="tp-name">${RES_LABELS[r]}</span>
+            <span class="tp-rate">${can ? "Pay 3" : "Need 3"}</span>
           </button>`;
         }).join("");
-        bankInputHtml = `
-          <div class="trade-step">
-            <div class="trade-step-label">2. Tap 3 Cards to Put Into Bank (via 3:1 Port)</div>
-            <div class="trade-5-grid">${p3Cards}</div>
+        stepBankGiveHtml = `
+          <div class="trade-section">
+            <div class="trade-section-label">2. Tap 3 Cards to Pay Bank (via 3:1 Port)</div>
+            <div class="trade-pick-grid">${gCards}</div>
           </div>
         `;
       } else {
         const have = me.resources[selPort.portType] || 0;
-        const ok = have >= 2;
-        bankInputHtml = `
-          <div class="port-locked-info ${ok ? "ok" : "short"}">
-            <span>Bank Cost via ${escapeHtml(selPort.ownerName)}'s Port: <strong>2 ${RES_LABELS[selPort.portType]}</strong></span>
-            <span>${ok ? `✓ You have ${have}` : `✗ Need 2 (have ${have})`}</span>
+        const can = have >= 2;
+        stepBankGiveHtml = `
+          <div class="trade-section">
+            <div class="trade-section-label">2. Bank Cost (2:1 ${RES_LABELS[selPort.portType]} Port)</div>
+            <div class="port-rate-note ${can ? "ok" : "warn"}">
+              ${can
+                ? `✅ You have ${have} ${RES_LABELS[selPort.portType]} — paying <strong>2 ${RES_LABELS[selPort.portType]}</strong> to the Bank.`
+                : `⚠️ You need at least <strong>2 ${RES_LABELS[selPort.portType]}</strong> (you have ${have}).`}
+            </div>
           </div>
         `;
       }
 
-      // Compute remaining cards after reserving bank rate + already-selected fee
-      const reservedForBank = {};
-      if (portGiveRes) reservedForBank[portGiveRes] = selPort.rate;
-      // Clamp fee if hand changed
-      RESOURCES.forEach((r) => {
-        const maxFee = Math.max(0, (me.resources[r] || 0) - (reservedForBank[r] || 0));
-        if (portFee[r] > maxFee) portFee[r] = maxFee;
-      });
-
-      const getStepNum = selPort.portType === "3:1" ? 3 : 2;
-      const feeStepNum = selPort.portType === "3:1" ? 4 : 3;
-
-      const pGetHtml = RESOURCES.map((r) => {
-        const isSame = portGiveRes === r;
-        const isSel = portGetRes === r;
-        return `<button type="button" class="trade-card-btn bg-${r} ${isSel ? "selected" : ""}" data-pget="${r}" ${isSame ? "disabled" : ""}>
-          <span class="tc-art">${renderResArt(r)}</span>
-          <span class="tc-name">${RES_LABELS[r]}</span>
-          <span class="tc-sub">Get 1</span>
+      const canPayBank = !!(portGivePick && (me.resources[portGivePick] || 0) >= selPort.rate);
+      const getCardsHtml = RESOURCES.map((r) => {
+        const disabled = !canPayBank || r === portGivePick;
+        const sel = portGetPick === r;
+        return `<button type="button" class="trade-pick-card bg-${r} ${sel ? "selected" : ""}" data-pget="${r}" ${disabled ? "disabled" : ""}>
+          <span class="tp-img">${renderResArt(r)}</span>
+          <span class="tp-name">${RES_LABELS[r]}</span>
+          <span class="tp-rate">Get 1</span>
         </button>`;
       }).join("");
 
-      const feeButtonsHtml = RESOURCES.map((r) => {
-        const left = (me.resources[r] || 0) - (reservedForBank[r] || 0) - (portFee[r] || 0);
-        return `<button type="button" class="trade-card-btn bg-${r} ${portFee[r] > 0 ? "selected" : ""}" data-pfee-add="${r}" ${left <= 0 ? "disabled" : ""}>
-          <span class="tc-have">${Math.max(0, left)}</span>
-          <span class="tc-art">${renderResArt(r)}</span>
-          <span class="tc-name">${RES_LABELS[r]}</span>
-          <span class="tc-sub">${portFee[r] > 0 ? `Fee ${portFee[r]}` : "+1 Fee"}</span>
+      const feeCardsHtml = RESOURCES.map((r) => {
+        const reserved = r === portGivePick ? selPort.rate : 0;
+        const spare = Math.max(0, (me.resources[r] || 0) - reserved - portFee[r]);
+        return `<button type="button" class="trade-pick-card bg-${r} ${portFee[r] > 0 ? "selected" : ""}" data-pfee-add="${r}" ${(!canPayBank || spare <= 0) ? "disabled" : ""}>
+          <span class="tp-badge">${spare}</span>
+          <span class="tp-img">${renderResArt(r)}</span>
+          <span class="tp-name">${RES_LABELS[r]}</span>
+          <span class="tp-rate">${portFee[r] > 0 ? `Fee ${portFee[r]}` : "+1 Fee"}</span>
         </button>`;
       }).join("");
-
-      scrollHtml += `
-        <div class="trade-step">
-          <div class="trade-step-label">1. Choose Opponent's Port</div>
-          <div class="opp-port-row">${portPillsHtml}</div>
-        </div>
-        ${bankInputHtml}
-        <div class="trade-step">
-          <div class="trade-step-label">${getStepNum}. Tap 1 Card You Want From Bank</div>
-          <div class="trade-5-grid">${pGetHtml}</div>
-        </div>
-        <div class="trade-step">
-          <div class="trade-step-label">${feeStepNum}. Optional Fee to ${escapeHtml(selPort.ownerName)} (0+ Cards${selPort.isBot ? " — Bots require 1+" : ""})</div>
-          <div class="trade-5-grid">${feeButtonsHtml}</div>
-        </div>
-      `;
 
       const feePills = RESOURCES.filter((r) => portFee[r] > 0)
         .map((r) => `<span class="offer-pill bg-${r}" data-pfee-rem="${r}">${portFee[r]}× ${RES_LABELS[r]} ✕</span>`).join("");
-      const canAffordBankPart = portGiveRes && (me.resources[portGiveRes] || 0) >= selPort.rate;
-      const canAsk = inMain && !state.activeTrade && canAffordBankPart && portGetRes && portGetRes !== portGiveRes;
+      const feeCount = RESOURCES.reduce((s, r) => s + (portFee[r] || 0), 0);
+      const ready = canPayBank && !!portGetPick && portGetPick !== portGivePick && !state.activeTrade;
 
-      footerHtml = `
-        <div class="offer-tray compact-tray">
-          <span style="font-size:0.74rem;color:var(--muted)">Fee to ${escapeHtml(selPort.ownerName)}:</span>
-          ${feePills || '<span style="color:#fde68a;font-size:0.74rem;font-weight:700">Free (0 cards — owner must accept)</span>'}
+      const askText = state.activeTrade
+        ? "Trade Pending..."
+        : ready
+          ? `⚓ Ask ${selPort.ownerName}: ${selPort.rate} ${RES_LABELS[portGivePick]} → 1 ${RES_LABELS[portGetPick]}${feeCount ? ` (+${feeCount} Fee)` : " (Free)"}`
+          : (!canPayBank ? `Need ${selPort.rate} cards for this port` : "Tap 1 Card You Want from Bank");
+
+      contentHtml = `
+        <div class="trade-section">
+          <div class="trade-section-label">1. Choose Opponent's Port</div>
+          <div class="port-owner-list">${portButtonsHtml}</div>
         </div>
-        <div class="trade-footer-btns">
-          <button type="button" class="btn-secondary" id="p-clear">Clear</button>
-          <button type="button" class="btn-primary" id="p-send" ${!canAsk ? "disabled" : ""}>${
-            state.activeTrade ? "Trade Pending..." :
-            (canAsk ? `⚓ Ask ${escapeHtml(selPort.ownerName)}: ${selPort.rate} ${RES_LABELS[portGiveRes]} → 1 ${RES_LABELS[portGetRes]}` : `Pick Port Cards`)
-          }</button>
+        ${stepBankGiveHtml}
+        <div class="trade-section">
+          <div class="trade-section-label">3. Tap 1 Card You Want from Bank</div>
+          <div class="trade-pick-grid">${getCardsHtml}</div>
+        </div>
+        <div class="trade-section" style="margin-bottom:4px">
+          <div class="trade-section-label">4. Optional Fee for ${escapeHtml(selPort.ownerName)} (0+ cards • Owner must accept)</div>
+          <div class="trade-pick-grid">${feeCardsHtml}</div>
+        </div>
+      `;
+      footerHtml = `
+        <div class="trade-pinned-footer">
+          <div class="offer-tray compact-tray">
+            <span class="tray-ph">Fee to ${escapeHtml(selPort.ownerName)}:</span>
+            ${feePills || '<span class="mini-pill" style="border:1px solid var(--border)">Free (0 cards)</span>'}
+          </div>
+          <div class="trade-footer-btns">
+            <button type="button" class="btn-secondary" id="tr-port-clear">Reset Fee</button>
+            <button type="button" class="btn-primary trade-action-main" id="tr-port-send" ${!ready ? "disabled" : ""}>${askText}</button>
+          </div>
         </div>
       `;
     }
@@ -2003,17 +2046,16 @@ function renderTapTradeSheet(body, me, inMain, oppPorts) {
 
   body.innerHTML = `
     <div class="trade-sheet-wrap">
-      <div class="trade-tab-bar">
-        <button type="button" class="trade-tab-btn ${tradeTab === "bank" ? "active" : ""}" data-ttab="bank">🏦 Bank / My Port</button>
-        <button type="button" class="trade-tab-btn ${tradeTab === "player" ? "active" : ""}" data-ttab="player">🤝 Players</button>
-        <button type="button" class="trade-tab-btn ${tradeTab === "port" ? "active" : ""}" data-ttab="port">⚓ Player's Port${portBadge}</button>
-      </div>
-      <div class="trade-scroll-area">${scrollHtml}</div>
-      <div class="trade-pinned-footer">${footerHtml}</div>
+      ${tabsHtml}
+      <div class="trade-tab-scroll">${contentHtml}</div>
+      ${footerHtml}
     </div>
   `;
 
-  // Bind Tab Switcher
+  const newScrollEl = body.querySelector(".trade-tab-scroll");
+  if (newScrollEl) newScrollEl.scrollTop = savedTabScroll;
+
+  // Bind tab switches
   body.querySelectorAll("[data-ttab]").forEach((b) => {
     b.onclick = () => {
       tradeTab = b.dataset.ttab;
@@ -2021,32 +2063,32 @@ function renderTapTradeSheet(body, me, inMain, oppPorts) {
     };
   });
 
-  // Bind Bank Tab
+  if ($("tr-close-wait")) $("tr-close-wait").onclick = closeBottomSheet;
+
+  // Bind Bank tab controls
   body.querySelectorAll("[data-bgive]").forEach((b) => {
     b.onclick = () => {
-      bankGiveRes = bankGiveRes === b.dataset.bgive ? null : b.dataset.bgive;
-      if (bankGiveRes && bankGetRes === bankGiveRes) bankGetRes = null;
+      bankGivePick = b.dataset.bgive;
+      if (bankGetPick === bankGivePick) bankGetPick = null;
       renderSheetContent(true);
     };
   });
   body.querySelectorAll("[data-bget]").forEach((b) => {
     b.onclick = () => {
-      bankGetRes = bankGetRes === b.dataset.bget ? null : b.dataset.bget;
+      bankGetPick = b.dataset.bget;
       renderSheetContent(true);
     };
   });
-  if ($("btn-exec-bank")) {
-    $("btn-exec-bank").onclick = () => {
-      if (!bankGiveRes || !bankGetRes) return;
-      const g = bankGiveRes;
-      const r = bankGetRes;
+  if ($("tr-bank-exec")) {
+    $("tr-bank-exec").onclick = () => {
+      if (!bankGivePick || !bankGetPick) return;
+      send({ type: "BANK_TRADE", give: bankGivePick, receive: bankGetPick });
       resetTradeDraft();
-      send({ type: "BANK_TRADE", give: g, receive: r });
       renderSheetContent(true);
     };
   }
 
-  // Bind Players Tab
+  // Bind Players tab controls
   body.querySelectorAll("[data-add-give]").forEach((b) => {
     b.onclick = () => { tradeGive[b.dataset.addGive] += 1; renderSheetContent(true); };
   });
@@ -2059,9 +2101,7 @@ function renderTapTradeSheet(body, me, inMain, oppPorts) {
   body.querySelectorAll("[data-rem-want]").forEach((b) => {
     b.onclick = () => { tradeWant[b.dataset.remWant] = Math.max(0, tradeWant[b.dataset.remWant] - 1); renderSheetContent(true); };
   });
-  if ($("tr-clear")) {
-    $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(true); };
-  }
+  if ($("tr-clear")) $("tr-clear").onclick = () => { resetTradeDraft(); renderSheetContent(true); };
   if ($("tr-send")) {
     $("tr-send").onclick = () => {
       send({ type: "OFFER_TRADE", give: { ...tradeGive }, want: { ...tradeWant } });
@@ -2070,53 +2110,58 @@ function renderTapTradeSheet(body, me, inMain, oppPorts) {
     };
   }
 
-  // Bind Player's Port Tab
-  body.querySelectorAll("[data-oport-owner]").forEach((b) => {
+  // Bind Player's Port tab controls
+  body.querySelectorAll("[data-pdeal]").forEach((b) => {
     b.onclick = () => {
-      portOwnerId = b.dataset.oportOwner;
-      portTypeSel = b.dataset.oportType;
-      portGiveRes = portTypeSel === "3:1" ? null : portTypeSel;
-      portGetRes = null;
+      portDealKey = b.dataset.pdeal;
+      const p = oppPorts.find((x) => x.key === portDealKey);
+      portGivePick = p && p.portType !== "3:1" ? p.portType : null;
+      portGetPick = null;
       portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
       renderSheetContent(true);
     };
   });
   body.querySelectorAll("[data-pgive]").forEach((b) => {
     b.onclick = () => {
-      portGiveRes = portGiveRes === b.dataset.pgive ? null : b.dataset.pgive;
-      if (portGiveRes && portGetRes === portGiveRes) portGetRes = null;
+      portGivePick = b.dataset.pgive;
+      if (portGetPick === portGivePick) portGetPick = null;
       renderSheetContent(true);
     };
   });
   body.querySelectorAll("[data-pget]").forEach((b) => {
     b.onclick = () => {
-      portGetRes = portGetRes === b.dataset.pget ? null : b.dataset.pget;
+      portGetPick = b.dataset.pget;
       renderSheetContent(true);
     };
   });
   body.querySelectorAll("[data-pfee-add]").forEach((b) => {
-    b.onclick = () => { portFee[b.dataset.pfeeAdd] += 1; renderSheetContent(true); };
+    b.onclick = () => {
+      portFee[b.dataset.pfeeAdd] += 1;
+      renderSheetContent(true);
+    };
   });
   body.querySelectorAll("[data-pfee-rem]").forEach((b) => {
-    b.onclick = () => { portFee[b.dataset.pfeeRem] = Math.max(0, portFee[b.dataset.pfeeRem] - 1); renderSheetContent(true); };
+    b.onclick = () => {
+      portFee[b.dataset.pfeeRem] = Math.max(0, portFee[b.dataset.pfeeRem] - 1);
+      renderSheetContent(true);
+    };
   });
-  if ($("p-clear")) {
-    $("p-clear").onclick = () => {
-      if (portTypeSel === "3:1") portGiveRes = null;
-      portGetRes = null;
+  if ($("tr-port-clear")) {
+    $("tr-port-clear").onclick = () => {
       portFee = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
       renderSheetContent(true);
     };
   }
-  if ($("p-send")) {
-    $("p-send").onclick = () => {
-      if (!portOwnerId || !portTypeSel || !portGiveRes || !portGetRes) return;
+  if ($("tr-port-send")) {
+    $("tr-port-send").onclick = () => {
+      const p = oppPorts.find((x) => x.key === portDealKey);
+      if (!p || !portGivePick || !portGetPick) return;
       send({
-        type: "OFFER_PORT_DEAL",
-        ownerId: portOwnerId,
-        portType: portTypeSel,
-        giveResource: portGiveRes,
-        receiveResource: portGetRes,
+        type: "OFFER_PORT_TRADE",
+        portOwnerId: p.ownerId,
+        portType: p.portType,
+        bankGive: portGivePick,
+        receive: portGetPick,
         fee: { ...portFee },
       });
       resetTradeDraft();
@@ -2132,7 +2177,7 @@ function renderBoard(isMyTurn) {
   if (!board) return;
 
   const portrait = isPortraitMobileBoard();
-  svg.setAttribute("viewBox", portrait ? "-272 -270 544 540" : "-270 -272 540 544");
+  svg.setAttribute("viewBox", portrait ? "-274 -272 548 544" : "-270 -272 540 544");
 
   const R = 60;
   let html = getHexPatternsDefs("game", portrait);
@@ -2515,3 +2560,376 @@ function openGameOverModal() {
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+// =========================================================
+// V18: IN-GAME GROUP VOICE CALL (WEBRTC MESH + CLOUDFLARE TURN/STUN)
+// =========================================================
+function isInAppWebview() {
+  const ua = navigator.userAgent || "";
+  return /FBAN|FBAV|Instagram|WhatsApp|Line\/|MicroMessenger|Snapchat|TikTok/i.test(ua);
+}
+
+async function fetchVoiceIceServers() {
+  const now = Date.now();
+  if (
+    voiceIceCache &&
+    voiceIceCache.roomCode === activeRoomCode &&
+    now - voiceIceCache.fetchedAt < 3 * 60 * 60 * 1000
+  ) {
+    return voiceIceCache.servers;
+  }
+  const fallback = [{ urls: "stun:stun.cloudflare.com:3478" }];
+  if (!activeRoomCode) return fallback;
+  const inviteTok = localStorage.getItem(`settlers_invite_${activeRoomCode}`) || "";
+  try {
+    const res = await fetch(`/api/room/${encodeURIComponent(activeRoomCode)}/turn`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authPassword ? { "X-Game-Password": authPassword } : {}),
+        ...(inviteTok ? { "X-Room-Invite": inviteTok } : {}),
+      },
+    });
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    const servers = Array.isArray(data.iceServers) && data.iceServers.length ? data.iceServers : fallback;
+    voiceIceCache = { servers, fetchedAt: now, roomCode: activeRoomCode };
+    return servers;
+  } catch {
+    return fallback;
+  }
+}
+
+function updateVoiceUi() {
+  const joinBtn = $("btn-voice-join");
+  const muteBtn = $("btn-voice-mute");
+  const leaveBtn = $("btn-voice-leave");
+  const countEl = $("voice-count");
+  if (!joinBtn || !muteBtn || !leaveBtn) return;
+
+  const peerCount = voicePeersMap.size;
+  if (countEl) {
+    countEl.textContent = String(peerCount);
+    countEl.classList.toggle("hidden", peerCount === 0);
+  }
+  joinBtn.classList.toggle("hidden", voiceJoined);
+  joinBtn.classList.toggle("voice-has-peers", !voiceJoined && peerCount > 0);
+  joinBtn.disabled = voiceJoining;
+  joinBtn.title = peerCount > 0
+    ? `Join Group Voice Call (${peerCount} in call)`
+    : "Join In-Game Group Voice Call";
+
+  muteBtn.classList.toggle("hidden", !voiceJoined);
+  leaveBtn.classList.toggle("hidden", !voiceJoined);
+  muteBtn.textContent = voiceMuted ? "🔇" : "🎙️";
+  muteBtn.classList.toggle("voice-muted", voiceMuted);
+  muteBtn.classList.toggle("voice-live", !voiceMuted);
+  muteBtn.title = voiceMuted ? "Unmute Microphone" : "Mute Microphone";
+}
+
+function attachSpeakingAnalyser(playerId, stream) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!voiceMeterCtx) voiceMeterCtx = new AC();
+    if (voiceMeterCtx.state === "suspended") voiceMeterCtx.resume().catch(() => {});
+    detachSpeakingAnalyser(playerId);
+    const source = voiceMeterCtx.createMediaStreamSource(stream);
+    const analyser = voiceMeterCtx.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    voiceAnalysers.set(playerId, { analyser, data: new Uint8Array(analyser.fftSize), source });
+    ensureVoiceMeterLoop();
+  } catch {}
+}
+
+function detachSpeakingAnalyser(playerId) {
+  const item = voiceAnalysers.get(playerId);
+  if (item) {
+    try { item.source.disconnect(); } catch {}
+    voiceAnalysers.delete(playerId);
+  }
+  voiceSpeakingIds.delete(playerId);
+  applySpeakingClass(playerId, false);
+}
+
+function applySpeakingClass(playerId, speaking) {
+  const card = document.querySelector(`[data-player-card="${CSS.escape(playerId)}"]`);
+  if (card) card.classList.toggle("voice-speaking", speaking);
+  const chip = document.querySelector(`[data-player-chip="${CSS.escape(playerId)}"]`);
+  if (chip) chip.classList.toggle("voice-speaking", speaking);
+}
+
+function ensureVoiceMeterLoop() {
+  if (voiceMeterTimer) return;
+  voiceMeterTimer = setInterval(() => {
+    if (!voiceJoined && voiceAnalysers.size === 0) {
+      clearInterval(voiceMeterTimer);
+      voiceMeterTimer = null;
+      return;
+    }
+    for (const [pid, { analyser, data }] of voiceAnalysers.entries()) {
+      const peerInfo = voicePeersMap.get(pid);
+      if ((pid === state?.youId && voiceMuted) || peerInfo?.muted) {
+        if (voiceSpeakingIds.has(pid)) {
+          voiceSpeakingIds.delete(pid);
+          applySpeakingClass(pid, false);
+        }
+        continue;
+      }
+      analyser.getByteTimeDomainData(data);
+      let sumSq = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / data.length);
+      const isSpk = rms > 0.032;
+      const wasSpk = voiceSpeakingIds.has(pid);
+      if (isSpk !== wasSpk) {
+        if (isSpk) voiceSpeakingIds.add(pid);
+        else voiceSpeakingIds.delete(pid);
+        applySpeakingClass(pid, isSpk);
+      }
+    }
+  }, 180);
+}
+
+async function joinVoiceCall() {
+  if (voiceJoined || voiceJoining) return;
+  if (!state || state.phase === "LOBBY") {
+    showToast("Voice call is available once the game starts.");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast("Open this link in Safari or Chrome to use Voice Chat.");
+    return;
+  }
+  voiceJoining = true;
+  updateVoiceUi();
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+    voiceLocalStream = stream;
+    voiceMuted = false;
+    voiceJoined = true;
+    await fetchVoiceIceServers();
+    if (state?.youId) attachSpeakingAnalyser(state.youId, stream);
+    send({ type: "VOICE_JOIN", muted: false });
+    showToast("📞 Joined group voice call");
+  } catch (err) {
+    const msg = isInAppWebview()
+      ? "Mic blocked in in-app browser — open this link in Safari or Chrome for Voice Chat."
+      : (err?.name === "NotAllowedError"
+          ? "Microphone permission denied. Allow mic access in browser settings."
+          : "Could not start microphone for Voice Chat.");
+    showToast(msg);
+  } finally {
+    voiceJoining = false;
+    updateVoiceUi();
+  }
+}
+
+function toggleVoiceMute() {
+  if (!voiceJoined || !voiceLocalStream) return;
+  voiceMuted = !voiceMuted;
+  voiceLocalStream.getAudioTracks().forEach((t) => { t.enabled = !voiceMuted; });
+  send({ type: "VOICE_MUTE", muted: voiceMuted });
+  updateVoiceUi();
+}
+
+function closeVoicePeer(remotePlayerId) {
+  const pc = voicePCs.get(remotePlayerId);
+  if (pc) {
+    try { pc.onicecandidate = null; pc.ontrack = null; pc.oniceconnectionstatechange = null; pc.close(); } catch {}
+    voicePCs.delete(remotePlayerId);
+  }
+  voicePendingIce.delete(remotePlayerId);
+  const el = voiceAudioEls.get(remotePlayerId);
+  if (el) {
+    try { el.pause(); el.srcObject = null; el.remove(); } catch {}
+    voiceAudioEls.delete(remotePlayerId);
+  }
+  detachSpeakingAnalyser(remotePlayerId);
+}
+
+function leaveVoiceCall(notifyServer = true) {
+  const wasJoined = voiceJoined;
+  voiceJoined = false;
+  voiceJoining = false;
+  voiceMuted = false;
+
+  for (const pid of [...voicePCs.keys()]) closeVoicePeer(pid);
+  if (state?.youId) detachSpeakingAnalyser(state.youId);
+  if (voiceLocalStream) {
+    voiceLocalStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+    voiceLocalStream = null;
+  }
+  if (voiceMeterTimer) {
+    clearInterval(voiceMeterTimer);
+    voiceMeterTimer = null;
+  }
+  voiceSpeakingIds.clear();
+  if (notifyServer && wasJoined) {
+    send({ type: "VOICE_LEAVE" });
+    showToast("📵 Left group voice call");
+  }
+  updateVoiceUi();
+}
+
+async function ensureVoicePeerConnection(remotePlayerId) {
+  if (voicePCs.has(remotePlayerId)) return voicePCs.get(remotePlayerId);
+  const iceServers = await fetchVoiceIceServers();
+  const pc = new RTCPeerConnection({ iceServers });
+  voicePCs.set(remotePlayerId, pc);
+  if (!voicePendingIce.has(remotePlayerId)) voicePendingIce.set(remotePlayerId, []);
+
+  if (voiceLocalStream) {
+    voiceLocalStream.getTracks().forEach((track) => pc.addTrack(track, voiceLocalStream));
+  }
+
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate && voiceJoined) {
+      send({
+        type: "VOICE_ICE",
+        toPlayerId: remotePlayerId,
+        candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate,
+      });
+    }
+  };
+
+  pc.ontrack = (ev) => {
+    const stream = ev.streams?.[0] || new MediaStream([ev.track]);
+    let el = voiceAudioEls.get(remotePlayerId);
+    if (!el) {
+      el = document.createElement("audio");
+      el.autoplay = true;
+      el.playsInline = true;
+      el.setAttribute("playsinline", "");
+      $("voice-audio-rack")?.appendChild(el);
+      voiceAudioEls.set(remotePlayerId, el);
+    }
+    el.srcObject = stream;
+    el.play().catch(() => {});
+    attachSpeakingAnalyser(remotePlayerId, stream);
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    if (!voiceJoined) return;
+    if (pc.iceConnectionState === "failed") {
+      closeVoicePeer(remotePlayerId);
+      if (state?.youId && state.youId > remotePlayerId && voicePeersMap.has(remotePlayerId)) {
+        initiateVoiceOffer(remotePlayerId);
+      }
+    }
+  };
+
+  return pc;
+}
+
+async function initiateVoiceOffer(remotePlayerId) {
+  if (!voiceJoined || !voiceLocalStream) return;
+  try {
+    const pc = await ensureVoicePeerConnection(remotePlayerId);
+    if (pc.signalingState !== "stable") return;
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    send({
+      type: "VOICE_OFFER",
+      toPlayerId: remotePlayerId,
+      sdp: pc.localDescription,
+    });
+  } catch {}
+}
+
+function handleVoiceState(peers) {
+  voicePeersMap = new Map();
+  for (const p of peers) voicePeersMap.set(p.playerId, p);
+
+  // Close connections for peers who left the voice call
+  for (const pid of [...voicePCs.keys()]) {
+    if (!voicePeersMap.has(pid)) closeVoicePeer(pid);
+  }
+
+  // Deterministic offerer (myId > remoteId) prevents simultaneous-join glare
+  if (voiceJoined && state?.youId) {
+    for (const pid of voicePeersMap.keys()) {
+      if (pid === state.youId) continue;
+      if (!voicePCs.has(pid) && state.youId > pid) {
+        initiateVoiceOffer(pid);
+      }
+    }
+  }
+
+  updateVoiceUi();
+  if (state && state.phase !== "LOBBY") {
+    // Refresh player cards/chips to show current voice badges
+    renderGame();
+  }
+}
+
+async function handleVoiceOffer(msg) {
+  if (!voiceJoined || !voiceLocalStream || !msg.fromPlayerId || !msg.sdp) return;
+  try {
+    const existing = voicePCs.get(msg.fromPlayerId);
+    if (existing && (existing.signalingState !== "stable" || existing.iceConnectionState === "failed" || existing.iceConnectionState === "disconnected")) {
+      closeVoicePeer(msg.fromPlayerId);
+    }
+    const pc = await ensureVoicePeerConnection(msg.fromPlayerId);
+    await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    await flushPendingVoiceIce(msg.fromPlayerId, pc);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    send({
+      type: "VOICE_ANSWER",
+      toPlayerId: msg.fromPlayerId,
+      sdp: pc.localDescription,
+    });
+  } catch {}
+}
+
+async function handleVoiceAnswer(msg) {
+  if (!voiceJoined || !msg.fromPlayerId || !msg.sdp) return;
+  const pc = voicePCs.get(msg.fromPlayerId);
+  if (!pc) return;
+  try {
+    if (pc.signalingState === "have-local-offer") {
+      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      await flushPendingVoiceIce(msg.fromPlayerId, pc);
+    }
+  } catch {}
+}
+
+async function handleVoiceIce(msg) {
+  if (!voiceJoined || !msg.fromPlayerId || !msg.candidate) return;
+  const pc = voicePCs.get(msg.fromPlayerId);
+  if (!pc || !pc.remoteDescription) {
+    const q = voicePendingIce.get(msg.fromPlayerId) || [];
+    q.push(msg.candidate);
+    voicePendingIce.set(msg.fromPlayerId, q);
+    return;
+  }
+  try {
+    await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+  } catch {}
+}
+
+async function flushPendingVoiceIce(remotePlayerId, pc) {
+  const q = voicePendingIce.get(remotePlayerId);
+  if (!q || q.length === 0) return;
+  voicePendingIce.set(remotePlayerId, []);
+  for (const cand of q) {
+    try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  if (voiceJoined) leaveVoiceCall(true);
+});
