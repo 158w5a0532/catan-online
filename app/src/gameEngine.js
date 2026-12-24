@@ -67,14 +67,6 @@ export function generateBoard() {
     }
   }
 
-  const terrainBag = [
-    "wood", "wood", "wood", "wood",
-    "sheep", "sheep", "sheep", "sheep",
-    "wheat", "wheat", "wheat", "wheat",
-    "brick", "brick", "brick",
-    "ore", "ore", "ore",
-    "desert",
-  ];
   const numberBag = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
 
   const isHexAdj = (a, b) => {
@@ -83,59 +75,93 @@ export function generateBoard() {
     return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1;
   };
 
-  let hexes = [];
-  let bestClumpScore = Infinity;
+  // Pass 1: Guaranteed zero same-terrain neighbours via randomized backtracking
+  const adjList = coords.map((c, i) =>
+    coords.reduce((acc, o, j) => {
+      if (i !== j && isHexAdj(c, o)) acc.push(j);
+      return acc;
+    }, [])
+  );
+  const fillOrder = coords.map((_, i) => i).sort((a, b) => adjList[b].length - adjList[a].length);
+  const terrainCounts = { wood: 4, sheep: 4, wheat: 4, brick: 3, ore: 3, desert: 1 };
+  const terrainTypes = Object.keys(terrainCounts);
+  const assignedTerrains = new Array(coords.length).fill(null);
+
+  function assignTerrainsBacktrack(pos) {
+    if (pos === fillOrder.length) return true;
+    const idx = fillOrder[pos];
+    const usedByNeighbors = new Set();
+    for (const nb of adjList[idx]) {
+      if (assignedTerrains[nb]) usedByNeighbors.add(assignedTerrains[nb]);
+    }
+    const choices = shuffle(
+      terrainTypes.filter((t) => terrainCounts[t] > 0 && !usedByNeighbors.has(t))
+    );
+    for (const t of choices) {
+      assignedTerrains[idx] = t;
+      terrainCounts[t] -= 1;
+      if (assignTerrainsBacktrack(pos + 1)) return true;
+      terrainCounts[t] += 1;
+      assignedTerrains[idx] = null;
+    }
+    return false;
+  }
+  assignTerrainsBacktrack(0);
+
+  // Pass 2: Assign numbers with strict no-adjacent 6/8 rule & minimal duplicate-number adjacency
+  let bestNums = null;
+  let bestNumScore = Infinity;
   for (let attempt = 0; attempt < 400; attempt++) {
-    const terrains = shuffle(terrainBag);
     const nums = shuffle(numberBag);
-    const letters = shuffle(ALPHABET_CHITS);
     let ni = 0;
-    const candidate = coords.map((c, idx) => {
-      const terrain = terrains[idx];
-      const num = terrain === "desert" ? null : nums[ni++];
-      const chitLetter = terrain === "desert" ? null : letters[idx % letters.length];
-      const x = R * sqrt3 * (c.q + c.r / 2);
-      const y = R * 1.5 * c.r;
-      return {
-        id: idx,
-        q: c.q,
-        r: c.r,
-        terrain,
-        number: num,
-        chitLetter,
-        x: +x.toFixed(2),
-        y: +y.toFixed(2),
-      };
-    });
+    const assignedNums = coords.map((_, idx) => (assignedTerrains[idx] === "desert" ? null : nums[ni++]));
 
     let validHot = true;
-    const hot = candidate.filter((h) => h.number === 6 || h.number === 8);
-    for (let i = 0; i < hot.length; i++) {
-      for (let j = i + 1; j < hot.length; j++) {
-        if (isHexAdj(hot[i], hot[j])) {
+    for (let i = 0; i < coords.length && validHot; i++) {
+      if (assignedNums[i] !== 6 && assignedNums[i] !== 8) continue;
+      for (const nb of adjList[i]) {
+        if (assignedNums[nb] === 6 || assignedNums[nb] === 8) {
           validHot = false;
           break;
         }
       }
-      if (!validHot) break;
     }
     if (!validHot) continue;
 
-    let clumpScore = 0;
-    for (let i = 0; i < candidate.length; i++) {
-      for (let j = i + 1; j < candidate.length; j++) {
-        if (!isHexAdj(candidate[i], candidate[j])) continue;
-        if (candidate[i].terrain === candidate[j].terrain) clumpScore += 10;
-        if (candidate[i].number && candidate[i].number === candidate[j].number) clumpScore += 4;
+    let numScore = 0;
+    for (let i = 0; i < coords.length; i++) {
+      if (!assignedNums[i]) continue;
+      for (const nb of adjList[i]) {
+        if (nb > i && assignedNums[nb] === assignedNums[i]) numScore += 1;
       }
     }
-
-    if (clumpScore < bestClumpScore) {
-      bestClumpScore = clumpScore;
-      hexes = candidate;
-      if (clumpScore === 0) break;
+    if (numScore < bestNumScore) {
+      bestNumScore = numScore;
+      bestNums = assignedNums;
+      if (numScore === 0) break;
     }
   }
+  if (!bestNums) {
+    const fallbackNums = shuffle(numberBag);
+    let ni = 0;
+    bestNums = coords.map((_, idx) => (assignedTerrains[idx] === "desert" ? null : fallbackNums[ni++]));
+  }
+
+  const hexes = coords.map((c, idx) => {
+    const terrain = assignedTerrains[idx];
+    const x = R * sqrt3 * (c.q + c.r / 2);
+    const y = R * 1.5 * c.r;
+    return {
+      id: idx,
+      q: c.q,
+      r: c.r,
+      terrain,
+      number: bestNums[idx],
+      chitLetter: null,
+      x: +x.toFixed(2),
+      y: +y.toFixed(2),
+    };
+  });
 
   // Ensure every non-desert hex has a unique random alphabet letter
   const usedLetters = shuffle(ALPHABET_CHITS);
@@ -577,6 +603,20 @@ function hasAdjacentHotNumbers(hexes) {
   return false;
 }
 
+function hasAdjacentSameTerrain(hexes) {
+  for (let i = 0; i < hexes.length; i++) {
+    for (let j = i + 1; j < hexes.length; j++) {
+      if (hexes[i].terrain !== hexes[j].terrain) continue;
+      const dq = hexes[i].q - hexes[j].q;
+      const dr = hexes[i].r - hexes[j].r;
+      if (Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) === 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function swapBoardTiles(state, hexIdA, hexIdB) {
   if (state.phase !== "LOBBY" || !state.board) return { error: "Board can only be edited in the lobby." };
   const a = state.board.hexes[hexIdA];
@@ -585,16 +625,31 @@ export function swapBoardTiles(state, hexIdA, hexIdB) {
 
   const tmpTerrain = a.terrain;
   const tmpNumber = a.number;
+  const tmpChit = a.chitLetter;
   a.terrain = b.terrain;
   a.number = b.number;
+  a.chitLetter = b.chitLetter;
   b.terrain = tmpTerrain;
   b.number = tmpNumber;
+  b.chitLetter = tmpChit;
+
+  if (hasAdjacentSameTerrain(state.board.hexes)) {
+    b.terrain = a.terrain;
+    b.number = a.number;
+    b.chitLetter = a.chitLetter;
+    a.terrain = tmpTerrain;
+    a.number = tmpNumber;
+    a.chitLetter = tmpChit;
+    return { error: "Invalid swap: identical terrains cannot be placed next to each other." };
+  }
 
   if (hasAdjacentHotNumbers(state.board.hexes)) {
     b.terrain = a.terrain;
     b.number = a.number;
+    b.chitLetter = a.chitLetter;
     a.terrain = tmpTerrain;
     a.number = tmpNumber;
+    a.chitLetter = tmpChit;
     return { error: "Invalid swap: 6 and 8 cannot be placed next to each other." };
   }
 
@@ -1095,10 +1150,8 @@ export function applyAction(state, playerId, action) {
       const allRolled = state.players.length > 0 &&
         state.players.every((p) => state.diceRolledThisRound.includes(p.id));
       if (allRolled) {
-        state.chat = [];
         state.roundId = (state.roundId || 1) + 1;
         state.diceRolledThisRound = [];
-        addLog(state, `🔄 Round complete — chat cleared for Round ${state.roundId}.`);
       }
       return { ok: true };
     }
