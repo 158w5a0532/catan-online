@@ -97,7 +97,7 @@ function renderStreetSvg(x1, y1, x2, y2, color) {
 
 function renderHomePieceSvg(vx, vy, color, ownerName) {
   return `<g class="piece-group" transform="translate(${vx.toFixed(1)},${vy.toFixed(1)})">
-    <title>${escapeHtml(ownerName)}'s Home (Settlement)</title>
+    <title>${escapeHtml(ownerName)}'s House</title>
     <rect x="4.5" y="-14" width="4.2" height="8" rx="0.8" fill="${color}" stroke="#ffffff" stroke-width="1.4" />
     <rect x="-11" y="-2" width="22" height="14.5" rx="1.8" fill="${color}" stroke="#ffffff" stroke-width="2" />
     <polygon points="0,-17 14.5,-1.5 -14.5,-1.5" fill="${color}" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" />
@@ -824,6 +824,7 @@ window.addEventListener("resize", () => {
   if ($("btn-voice-join")) $("btn-voice-join").onclick = () => joinVoiceCall();
   if ($("btn-voice-mute")) $("btn-voice-mute").onclick = () => toggleVoiceMute();
   if ($("btn-voice-leave")) $("btn-voice-leave").onclick = () => leaveVoiceCall(true);
+  if ($("btn-scorecard")) $("btn-scorecard").onclick = () => { gameOverDismissed = false; openGameOverModal(); };
 
   // Private Password Gate logic
   $("auth-form").onsubmit = async (e) => {
@@ -1138,13 +1139,14 @@ function renderGame() {
   if (!inMain) buildMode = null;
 
   $("game-room-badge").textContent = state.roomCode;
+  $("btn-scorecard")?.classList.toggle("hidden", state.phase !== "GAME_OVER");
   $("deck-badge-desktop").textContent = `Deck: ${state.devDeckCount}`;
 
   const phaseNames = {
     ROLL_OFF: `🎲 Roll-Off (Round ${state.rollOffRound || 1}): ${active.name} to roll`,
-    SETUP_SETTLEMENT_1: `${active.name}: Place 1st Settlement`,
+    SETUP_SETTLEMENT_1: `${active.name}: Place 1st House`,
     SETUP_ROAD_1: `${active.name}: Place 1st Road`,
-    SETUP_SETTLEMENT_2: `${active.name}: Place 2nd Settlement`,
+    SETUP_SETTLEMENT_2: `${active.name}: Place 2nd House`,
     SETUP_ROAD_2: `${active.name}: Place 2nd Road`,
     PRE_ROLL: `${active.name}: Roll Dice`,
     DISCARD: `7 Rolled — Discarding`,
@@ -1481,7 +1483,7 @@ function costChipsHtml(cost) {
 function renderBuildRecipesHtml(me, inMain) {
   const items = [
     { key: "road", icon: "🛤️", name: "Road", vp: "Expand / Longest Road", cost: COSTS.road },
-    { key: "settlement", icon: "🏠", name: "Settlement", vp: "+1 VP", cost: COSTS.settlement },
+    { key: "settlement", icon: "🏠", name: "House", vp: "+1 VP", cost: COSTS.settlement },
     { key: "city", icon: "🏰", name: "City Upgrade", vp: "+2 VP (2x yield)", cost: COSTS.city },
     { key: "devCard", icon: "🃏", name: "Dev Card", vp: `Special (${state.devDeckCount} left)`, cost: COSTS.devCard },
   ];
@@ -2365,10 +2367,10 @@ function renderBoard(isMyTurn) {
 
   const hint = $("board-hint");
   let hintText = "";
-  if (showSettlementTargets) hintText = "Tap a glowing circle to place your settlement";
+  if (showSettlementTargets) hintText = "Tap a glowing circle to place your House";
   else if (showRoadTargets) hintText = "Tap a glowing line to place your road";
   else if (canMoveRobber) hintText = "Tap another hex to move the Robber";
-  else if (buildMode === "city") hintText = "Tap one of your settlements to upgrade to a City";
+  else if (buildMode === "city") hintText = "Tap one of your Houses to upgrade to a City";
   hint.textContent = hintText;
   hint.classList.toggle("hidden", !hintText);
 }
@@ -2421,7 +2423,7 @@ function closeModal(force = false) {
 function openCostsGuideModal() {
   const guideRows = [
     { icon: "🛤️", name: "Road", vp: "0 VP • 5+ = Longest Road", cost: COSTS.road },
-    { icon: "🏠", name: "Settlement", vp: "1 VP • 1x yield", cost: COSTS.settlement },
+    { icon: "🏠", name: "House", vp: "1 VP • 1x yield", cost: COSTS.settlement },
     { icon: "🏰", name: "City", vp: "2 VP • 2x yield", cost: COSTS.city },
     { icon: "🃏", name: "Development Card", vp: "Knight, VP, or Progress", cost: COSTS.devCard },
   ];
@@ -2540,14 +2542,54 @@ function playDevCard(cardType) {
   }
 }
 
+function getWinSummaryText(winner) {
+  if (!winner || !state) return "";
+  const parts = [];
+  if (winner.citiesBuilt > 0) parts.push(`${winner.citiesBuilt} ${winner.citiesBuilt === 1 ? "City" : "Cities"} (+${winner.citiesBuilt * 2})`);
+  if (winner.settlementsBuilt > 0) parts.push(`${winner.settlementsBuilt} ${winner.settlementsBuilt === 1 ? "House" : "Houses"} (+${winner.settlementsBuilt})`);
+  if (state.longestRoadPlayerId === winner.id) parts.push("Longest Road (+2)");
+  if (state.largestArmyPlayerId === winner.id) parts.push("Largest Army (+2)");
+  const vpCards = (winner.devCards || []).filter((c) => c.type === "vp").length;
+  if (vpCards > 0) parts.push(`${vpCards} VP ${vpCards === 1 ? "Card" : "Cards"} (+${vpCards})`);
+  return parts.length ? `Won with: ${parts.join(" • ")}` : "";
+}
+
 function openGameOverModal() {
   const winner = state.players.find((p) => p.id === state.winnerId);
-  const isHost = state.youId === state.hostId;
+  const ranked = [...state.players].sort((a, b) => (b.vpVisible || 0) - (a.vpVisible || 0));
+
+  const rowsHtml = ranked.map((p, idx) => {
+    const vpCards = (p.devCards || []).filter((c) => c.type === "vp").length;
+    const hasLR = state.longestRoadPlayerId === p.id;
+    const hasLA = state.largestArmyPlayerId === p.id;
+    const isWin = p.id === state.winnerId;
+    return `
+      <div class="scorecard-row ${isWin ? "winner" : ""}">
+        <div class="scorecard-head">
+          <span><strong>#${idx + 1}</strong> <span class="color-dot" style="background:${p.color};margin:0 5px"></span><strong>${escapeHtml(p.name)}</strong>${p.id === state.youId ? " (You)" : ""}${isWin ? " 👑" : ""}</span>
+          <strong>${p.vpVisible} VP</strong>
+        </div>
+        <div class="scorecard-breakdown">
+          <span class="scorecard-chip">🏠 Houses: ${p.settlementsBuilt} (${p.settlementsBuilt} VP)</span>
+          <span class="scorecard-chip">🏰 Cities: ${p.citiesBuilt} (${p.citiesBuilt * 2} VP)</span>
+          <span class="scorecard-chip">🛤️ Longest Road: ${hasLR ? "+2 VP" : "0"}</span>
+          <span class="scorecard-chip">⚔️ Largest Army: ${hasLA ? "+2 VP" : "0"}</span>
+          <span class="scorecard-chip">🏆 VP Cards: ${vpCards}</span>
+          <span class="scorecard-chip stat-muted">🛣️ Roads Built: ${p.roadsBuilt || 0}</span>
+          <span class="scorecard-chip stat-muted">🛡️ Knights Played: ${p.knightsPlayed || 0}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+
   openModal(`
-    <h3>🏆 ${escapeHtml(winner?.name || "Player")} Wins!</h3>
-    <p class="subtitle">Final Victory Points (including hidden VP cards):</p>
-    ${state.players.map((p) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border)"><span>${escapeHtml(p.name)}</span><strong>${p.vpVisible} VP</strong></div>`).join("")}
-    <p class="subtitle" style="margin-top:8px">Single-use room completed — create a new room code for the next match.</p>
+    <h3>🏆 Victory Scorecard</h3>
+    <div class="scorecard-banner">
+      <strong>${escapeHtml(winner?.name || "Player")} Wins (${winner?.vpVisible ?? 0} VP)</strong>
+      <span>${escapeHtml(getWinSummaryText(winner))}</span>
+    </div>
+    <div class="scorecard-list">${rowsHtml}</div>
+    <p class="subtitle" style="margin-top:10px">Tap 🏆 in the top bar anytime after closing to reopen this scorecard.</p>
     <div class="modal-actions">
       <button class="btn-secondary" id="go-close">View Board</button>
       <button class="btn-primary" id="go-leave">New Room</button>

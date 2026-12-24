@@ -471,7 +471,7 @@ export function startGame(state) {
   state.log = [];
   state.activityFeed = [];
   state.activitySeq = 0;
-  addLog(state, `Game started! Opening dice roll-off (Round 1): roll to decide setup order. Numbers are hidden behind alphabet chits until all 2nd settlements are placed.`);
+  addLog(state, `Game started! Opening dice roll-off (Round 1): roll to decide setup order. Numbers are hidden behind alphabet chits until all 2nd Houses are placed.`);
   return { ok: true };
 }
 
@@ -901,10 +901,10 @@ export function applyAction(state, playerId, action) {
     case "PLACE_SETTLEMENT": {
       const { vertexId } = action;
       const isSetup = state.phase === "SETUP_SETTLEMENT_1" || state.phase === "SETUP_SETTLEMENT_2";
-      if (!isSetup && state.phase !== "MAIN") return { error: "Cannot build settlement now." };
-      if (player.settlementsBuilt >= LIMITS.settlements) return { error: "No settlements remaining." };
+      if (!isSetup && state.phase !== "MAIN") return { error: "Cannot build House now." };
+      if (player.settlementsBuilt >= LIMITS.settlements) return { error: "No Houses remaining." };
       if (!isVertexAvailableForSettlement(state, vertexId, playerId, isSetup)) {
-        return { error: "Invalid settlement location." };
+        return { error: "Invalid House location." };
       }
       if (!isSetup) {
         if (!canAfford(player.resources, COSTS.settlement)) return { error: "Not enough resources." };
@@ -912,8 +912,8 @@ export function applyAction(state, playerId, action) {
       }
       state.board.vertices[vertexId].building = { playerId, type: "settlement" };
       player.settlementsBuilt += 1;
-      addLog(state, `${player.name} built a settlement.`);
-      addActivity(state, player, "🏠", `${player.name} built a Settlement`);
+      addLog(state, `${player.name} built a House.`);
+      addActivity(state, player, "🏠", `${player.name} built a House`);
 
       if (state.phase === "SETUP_SETTLEMENT_1") {
         state.lastSetupVertexId = vertexId;
@@ -997,7 +997,7 @@ export function applyAction(state, playerId, action) {
       if (state.phase !== "MAIN") return { error: "Can only upgrade during main phase." };
       const v = state.board.vertices[action.vertexId];
       if (!v || !v.building || v.building.playerId !== playerId || v.building.type !== "settlement") {
-        return { error: "Select one of your settlements to upgrade." };
+        return { error: "Select one of your Houses to upgrade." };
       }
       if (player.citiesBuilt >= LIMITS.cities) return { error: "No cities remaining." };
       if (!canAfford(player.resources, COSTS.city)) return { error: "Not enough resources." };
@@ -1005,7 +1005,7 @@ export function applyAction(state, playerId, action) {
       v.building.type = "city";
       player.settlementsBuilt -= 1;
       player.citiesBuilt += 1;
-      addLog(state, `${player.name} upgraded a settlement to a city.`);
+      addLog(state, `${player.name} upgraded a House to a City.`);
       addActivity(state, player, "🏰", `${player.name} built a City`);
       checkVictory(state);
       return { ok: true };
